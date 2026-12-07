@@ -89,6 +89,7 @@ export function walkLine(at: number[], start: number, s: Surfaces, end?: number,
     }
     known.push(carried > 0 ? null : cur)
   }
+  fillGaps(at, known, s)
   const gaps = known.flatMap((h, k) => (h === null ? [k] : []))
   const h = known.map((x, k) => {
     if (x !== null) return x
@@ -99,6 +100,60 @@ export function walkLine(at: number[], start: number, s: Surfaces, end?: number,
     return wb > wa ? ha + ((hb - ha) * (walked[k]! - wa)) / (wb - wa) : ha
   })
   return { h: h.map((x) => Math.round(x * 10) / 10), gaps }
+}
+
+/** Yards either side of the drawn line a gap walk may stray, and its grid step. */
+const CORRIDOR = 4, GRID = 2
+
+/**
+ * Heights for gap runs between two known points, from a walk over the floor model: a breadth-first search on a GRID
+ * grid kept within CORRIDOR of the drawn line, climbing as walkLine does. Each gap point takes the height of the
+ * walk's nearest step. A run the walk cannot cross stays a gap. The floor model has no walls, so a walk can join two
+ * rooms through one at the same height: npm run report lists what still crosses a wall.
+ */
+function fillGaps(at: number[], known: (number | null)[], s: Surfaces): void {
+  for (let a = 0; a < known.length; a++) {
+    if (known[a] === null || known[a + 1] !== null || a + 1 >= known.length) continue
+    let b = a + 1
+    while (b < known.length && known[b] === null) b++
+    if (b >= known.length) return
+    const ha = known[a]!, hb = known[b]!
+    const pts = Array.from({ length: b - a + 1 }, (_, i) => [at[(a + i) * 2]!, at[(a + i) * 2 + 1]!] as const)
+    const near = (u: number, v: number): boolean => pts.some(([pu, pv], i) => {
+      if (i === 0) return Math.hypot(u - pu, v - pv) <= CORRIDOR
+      const [qu, qv] = pts[i - 1]!, du = pu - qu, dv = pv - qv, len = du * du + dv * dv
+      const t = len ? Math.max(0, Math.min(1, ((u - qu) * du + (v - qv) * dv) / len)) : 0
+      return Math.hypot(u - qu - du * t, v - qv - dv * t) <= CORRIDOR
+    })
+    const snap = (x: number): number => Math.round(x / GRID) * GRID
+    const key = (u: number, v: number, h: number): string => `${u},${v},${Math.round(h * 2)}`
+    const [su, sv] = pts[0]!, [eu, ev] = pts.at(-1)!
+    const start = [snap(su), snap(sv), pick(s.at(snap(su), snap(sv)), ha, GRID)] as const
+    if (start[2] === null) continue
+    const parent = new Map<string, [number, number, number] | null>([[key(start[0], start[1], start[2]), null]])
+    const queue: [number, number, number][] = [[start[0], start[1], start[2]]]
+    let end: [number, number, number] | null = null
+    for (let qi = 0; qi < queue.length && !end; qi++) {
+      const [u, v, h] = queue[qi]!
+      for (const [du, dv] of [[GRID, 0], [-GRID, 0], [0, GRID], [0, -GRID]] as const) {
+        const nu = u + du, nv = v + dv
+        if (!near(nu, nv)) continue
+        for (const nh of s.at(nu, nv)) {
+          if (Math.abs(nh - h) > CLIMB_STEP + CLIMB_PER_YARD * GRID || parent.has(key(nu, nv, nh))) continue
+          parent.set(key(nu, nv, nh), [u, v, h])
+          queue.push([nu, nv, nh])
+          if (Math.hypot(nu - eu, nv - ev) <= GRID && Math.abs(nh - hb) <= CLIMB_STEP) end = [nu, nv, nh]
+        }
+      }
+    }
+    if (!end) continue
+    const path: [number, number, number][] = []
+    for (let p: [number, number, number] | null | undefined = end; p; p = parent.get(key(p[0], p[1], p[2]))) path.push(p)
+    for (let k = a + 1; k < b; k++) {
+      const u = at[k * 2]!, v = at[k * 2 + 1]!
+      known[k] = path.reduce((x, y) => (Math.hypot(y[0] - u, y[1] - v) < Math.hypot(x[0] - u, x[1] - v) ? y : x))[2]
+    }
+  }
 }
 
 /** Segment flags use interior samples too, since the source polyline can skip over a hazard entirely. */
