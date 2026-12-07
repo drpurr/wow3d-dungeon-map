@@ -18,6 +18,11 @@ on the map when changing routes. Use Elevation to isolate the upper overlays or 
 Arrows show the direction of travel. The Lyceum uses a north-side detour and a local cutaway to expose the playable floor.
 
 Numbered mob badges show how many spawns share a CMaNGOS aggro link or formation. Hover or tap for the composition.
+Mobs fade in as you zoom (elites from 1.5 px a yard, normal trash from 2.5), and while they fade in, nearby
+packs fold into one badge. Normal trash starts hidden: tick Normal trash to show it. Elite trash and
+Spawn points have their own boxes, and Simplify hides all three plus the side ways. Hovering anything fades the rest;
+clicking a stop highlights the leg from the stop before it (or the entrance) and dims the dungeon outside it. Esc or a
+click on empty map clears it.
 Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
 and gray route dots indicate missing or unconfirmed floor support.
 

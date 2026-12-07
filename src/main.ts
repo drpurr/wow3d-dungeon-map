@@ -49,11 +49,12 @@ wrap.prepend(renderer.domElement)
 const scene = new THREE.Scene()
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 
-const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 } }
+const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
 const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] } // Twinmap buildings3d.ts
-const DIMMED = `if (area != 0 && areaOf(w.xz) != area) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
+// focus: the xz box (x0, z0, x1, z1) of a selected stop's leg; everything outside it dims
+const DIMMED = `if ((area != 0 && areaOf(w.xz) != area) || any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
 const AREA_OF = 'int areaOf(vec2 uv){ return uv.x < 17620.0 ? 1 : (uv.x < 17700.0 && uv.y > 17200.0 ? 2 : 3); }'
 // The outer magma wall sits roughly 60 yards above the Lyceum and occludes its playable floor from above.
 const LYCEUM_CUT = MAP === 230 ? 'if (w.y > -76.0 && w.x > 17460.0 && w.x < 17620.0 && w.z > 15655.0 && w.z < 15770.0) discard;' : ''
@@ -68,7 +69,7 @@ function paint(p: Paint): THREE.Material {
       depthWrite: false,
       side: THREE.DoubleSide,
       vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
-      fragmentShader: `uniform float cut, opacity; uniform vec3 color; uniform int area; varying vec3 w; ${AREA_OF}
+      fragmentShader: `uniform float cut, opacity; uniform vec3 color; uniform int area; uniform vec4 focus; varying vec3 w; ${AREA_OF}
         void main(){ if (w.y > cut) discard; ${LYCEUM_CUT} vec3 c = color; ${DIMMED} gl_FragColor = vec4(c, opacity); }`,
     })
   }
@@ -79,7 +80,7 @@ function paint(p: Paint): THREE.Material {
       side: THREE.DoubleSide,
       vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
       fragmentShader: `precision highp sampler2DArray;
-        uniform float lo, hi, cut; uniform int area; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
+        uniform float lo, hi, cut; uniform int area; uniform vec4 focus; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
         varying vec3 w; varying vec3 n; varying vec2 vUv; ${AREA_OF}
         void main(){
           if (w.y > cut) discard;
@@ -110,13 +111,13 @@ function paint(p: Paint): THREE.Material {
     vertexShader: `attribute float layer; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       void main(){ n0 = normal; vUv = uv; vLayer = layer; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: `precision highp sampler2DArray;
-      uniform float lo, hi, cut; uniform int area; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
+      uniform float lo, hi, cut; uniform int area; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       #ifdef ARRAY
       uniform sampler2DArray map;
       #elif defined(TEX)
       uniform sampler2D map;
       #endif
-      int areaOf(vec2 uv){ return uv.x < 17620.0 ? 1 : (uv.x < 17700.0 && uv.y > 17200.0 ? 2 : 3); }
+      ${AREA_OF}
       void main(){
         if (w.y > cut) discard;
         ${LYCEUM_CUT}
@@ -140,7 +141,7 @@ function paint(p: Paint): THREE.Material {
         float h = clamp((w.y-lo)/(hi-lo),0.0,1.0);
         vec3 c = mix(vec3(0.192,0.196,0.267), vec3(0.345,0.357,0.439), h) * light;
         #endif
-        if (area != 0 && areaOf(w.xz) != area) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});
+        ${DIMMED}
         gl_FragColor = vec4(c,1.0); }`,
   })
 }
@@ -192,7 +193,8 @@ const rankLabel = (r: string): string => (r.includes('elite') ? 'Elite' : r === 
 // --- camera: orbit around a target on the ground, orthographic, zoom in pixels per yard ---
 const cam = { target: new THREE.Vector3(), zoom: 1, tilt: TILT, yaw: 0 }
 let W = 800, H = 500, dpr = 1
-const state = { showRoute: true, showTrash: true, floor: 'all' as Area }
+const state = { showRoute: true, normal: false, elite: true, spawnPoints: true, simplify: false, floor: 'all' as Area }
+let selectedStop: string | null = null
 const elevation = $<HTMLSelectElement>('elevation'), deck = -47
 const routeChoice = $<HTMLSelectElement>('route-choice')
 routeChoice.querySelector('option[value="bael"]')!.toggleAttribute('hidden', !route.keyRun?.bael)
@@ -251,6 +253,31 @@ interface Hit { x: number; y: number; r: number; pri: number; id: string; tip: {
 let hits: Hit[] = [], hoverId: string | null = null, raf = 0
 const fa = (a: Area): number => (state.floor === 'all' || state.floor === a ? 1 : DIM)
 const req = (): void => void (raf ||= requestAnimationFrame(() => ((raf = 0), draw())))
+const allStops = [...fullStops, ...keyStops]
+/** What stays bright while something is hovered or a stop is selected: that item, and its stop and spawn points. */
+function keepSet(): Set<string> | null {
+  const id = hoverId ?? selectedStop
+  if (!id) return null
+  const stop = allStops.find((s) => s.name === id || s.own.some((sp) => `spawn${sp.guid}` === id))
+  return new Set([id, ...(stop ? [stop.name, ...stop.own.map((sp) => `spawn${sp.guid}`)] : [])])
+}
+type Pt = [number, number, number, number] // u, h, v, line
+/** The walked leg into a stop: active main-line points from the stop before it (or the entrance) to the stop. */
+function leg(name: string, stops: { name: string; u: number; h: number; v: number }[]): Pt[] {
+  const path: Pt[] = activeLines().filter((l) => !l.side).flatMap((l, k) => l.h.map((h, i) => [l.at[i * 2]!, h, l.at[i * 2 + 1]!, k] as Pt))
+  const at = (s: { u: number; h: number; v: number }): number => {
+    let best = 0, bd = Infinity
+    path.forEach(([u, h, v], i) => {
+      const d = (u - s.u) ** 2 + (v - s.v) ** 2 + (h - s.h) ** 2
+      if (d < bd) ((bd = d), (best = i))
+    })
+    return best
+  }
+  const target = stops.find((s) => s.name === name)
+  if (!target) return []
+  const end = at(target), from = Math.max(0, ...stops.map(at).filter((i) => i < end))
+  return path.slice(from, end + 1)
+}
 
 function draw(): void {
   place()
@@ -258,6 +285,18 @@ function draw(): void {
   const cut = elevation.value === 'lower' ? deck : topCut
   const onDeck = (h: number): boolean => h <= cut && (elevation.value !== 'upper' || h >= deck)
   uniforms.cut.value = cut
+  const objective = keyStops.find((s) => s.role === 'objective')
+  const stops = objective && ['inbound', 'bael'].includes(routeChoice.value) ? [...fullStops, objective] : fullStops
+  const selected = routeChoice.value === 'outbound' ? keyStops.slice(0, 2).map((s) => s.name)
+    : routeChoice.value === 'inbound' ? keyStops.slice(1).map((s) => s.name)
+    : routeChoice.value === 'bael' ? [objective?.name, 'Lord Incendius', "Bael'Gar"]
+    : routeChoice.value === 'prison' ? ['High Interrogator Gerstahn'] : fullStops.map((s) => s.name)
+  const keep = keepSet(), fo = (id: string): number => (!keep || keep.has(id) ? 1 : 0.25)
+  const legPts = selectedStop ? leg(selectedStop, stops.filter((s) => selected.includes(s.name))) : []
+  if (legPts.length > 1) {
+    const us = legPts.map((p) => p[0]), vs = legPts.map((p) => p[2])
+    uniforms.focus.value.set(Math.min(...us) - 20, Math.min(...vs) - 20, Math.max(...us) + 20, Math.max(...vs) + 20)
+  } else uniforms.focus.value.set(-1e9, -1e9, 1e9, 1e9)
   renderer.render(scene, camera)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, W, H)
@@ -265,6 +304,8 @@ function draw(): void {
   ctx.lineJoin = 'round'
   hits = []
 
+  const routeA = keep ? 0.25 : 1
+  ctx.globalAlpha = routeA
   if (state.showRoute) {
     // runs of one style, so dashes stay continuous
     for (const l of activeLines()) {
@@ -278,7 +319,7 @@ function draw(): void {
       while (k < l.h.length) {
         const s = style(k), run = [k - 1]
         while (k < l.h.length && style(k) === s) run.push(k++)
-        if (s === 'hidden') continue
+        if (s === 'hidden' || (s === 'side' && state.simplify)) continue
         const points = run.map((i) => proj(l.at[i * 2]!, l.h[i]! + 0.3, l.at[i * 2 + 1]!))
         ctx.beginPath()
         points.forEach(([x, y], j) => {
@@ -292,7 +333,7 @@ function draw(): void {
           ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
           ctx.lineWidth = 3.5
         } else if (s === 'side') {
-          ctx.globalAlpha = 0.7
+          ctx.globalAlpha *= 0.7
           ctx.setLineDash([6, 5])
           ctx.strokeStyle = C.lav
           ctx.lineWidth = 2
@@ -303,14 +344,30 @@ function draw(): void {
         }
         ctx.stroke()
         if (MAP === 230 && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
-        ctx.globalAlpha = 1
+        ctx.globalAlpha = routeA
       }
     }
     ctx.setLineDash([])
+    ctx.globalAlpha = 1
+    if (legPts.length > 1) {
+      ctx.save()
+      ctx.shadowColor = C.mauve
+      ctx.shadowBlur = 8
+      ctx.strokeStyle = C.mauve
+      ctx.lineWidth = 4.5
+      ctx.beginPath()
+      legPts.forEach(([u, h, v, k], i) => {
+        const [x, y] = proj(u, h + 0.3, v)
+        i && legPts[i - 1]![3] === k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
+      })
+      ctx.stroke()
+      ctx.restore()
+    }
   }
 
   const start = route.lines[0]!
   if (start.h[0]! <= cut) {
+    ctx.globalAlpha = routeA
     const [x, y] = proj(start.at[0]!, start.h[0]! + 0.6, start.at[1]!)
     ctx.beginPath()
     ctx.arc(x, y, 8, 0, Math.PI * 2)
@@ -319,30 +376,47 @@ function draw(): void {
     label('Entrance', x + 12, y + 4, '#a6e3a1')
   }
 
-  if (state.showTrash) {
+  const showNormal = state.normal && !state.simplify, showElite = state.elite && !state.simplify
+  if (showNormal || showElite) {
     const radius = Math.min(6, Math.max(3, cam.zoom * 2))
+    // mobs fade in with zoom (pixels a yard): elites first, normal trash later
+    const ramp = (lo: number, hi: number): number => Math.min(1, Math.max(0, (cam.zoom - lo) / (hi - lo)))
+    const eliteIn = ramp(1.5, 2.5), normalIn = ramp(2.5, 4)
+    const blips: { id: string; x: number; y: number; a: number; n: number; members: Spawn[] }[] = []
     for (const [packId, pack] of packs) {
-      const visible = pack.filter((s) => onDeck(s.z))
+      const visible = pack.filter((s) => onDeck(s.z) && (s.rank.includes('elite') ? showElite : showNormal))
       if (!visible.length) continue
-      if (visible.length > 1) {
-        const projected = visible.map((s) => proj(s.u, s.z + 0.4, s.v))
-        const x = projected.reduce((sum, p) => sum + p[0], 0) / visible.length
-        const y = projected.reduce((sum, p) => sum + p[1], 0) / visible.length
-        const lead = visible[0]!
-        const composition = new Map<string, number>()
-        for (const s of visible) composition.set(s.name, (composition.get(s.name) ?? 0) + 1)
-        const elite = visible.some((s) => s.rank.includes('elite'))
-        const a = fa(areaOf(lead.u, lead.v)), col = elite ? C.yellow : C.o2
-        ctx.globalAlpha = a * (elite ? 1 : 0.45)
-        badge(x, y, visible.length, 9, col)
-        if (a === 1) hits.push({ x, y, r: 13, pri: 2, id: `pack${packId}`, tip: { title: `${visible.length} mobs · linked pack`, color: col, line1: [...composition].map(([name, count]) => `${count} × ${name}`).join(' · '), line2: 'CMaNGOS Classic reference' } })
+      const projected = visible.map((s) => proj(s.u, s.z + 0.4, s.v))
+      const x = projected.reduce((sum, p) => sum + p[0], 0) / visible.length
+      const y = projected.reduce((sum, p) => sum + p[1], 0) / visible.length
+      const id = visible.length > 1 ? `pack${packId}` : `t${visible[0]!.guid}`, a = fa(areaOf(visible[0]!.u, visible[0]!.v))
+      // zoomed out: fold into a nearby badge of the same dimming
+      const near = cam.zoom < 2.5 ? blips.find((b) => b.a === a && Math.hypot(b.x - x, b.y - y) < 18) : undefined
+      if (!near) {
+        blips.push({ id, x, y, a, n: 1, members: visible })
         continue
       }
-      const t = visible[0]!
-      const a = fa(areaOf(t.u, t.v)), col = rankColor(t.rank), id = `t${t.guid}`
-      const elite = t.rank.includes('elite'), r = radius * (elite ? 1 : 0.6)
-      ctx.globalAlpha = a * (elite ? 1 : 0.45)
-      const [x, y] = proj(t.u, t.z + 0.4, t.v)
+      const all = near.members.length + visible.length
+      near.x = (near.x * near.members.length + x * visible.length) / all
+      near.y = (near.y * near.members.length + y * visible.length) / all
+      near.id += `+${id}`
+      near.n++
+      near.members = [...near.members, ...visible]
+    }
+    for (const { id, x, y, a, n, members } of blips) {
+      const elite = members.some((s) => s.rank.includes('elite'))
+      const zoomIn = elite ? eliteIn : normalIn, live = a === 1 && zoomIn > 0.5
+      if (!zoomIn) continue
+      ctx.globalAlpha = a * (elite ? 1 : 0.45) * fo(id) * zoomIn
+      if (members.length > 1) {
+        const composition = new Map<string, number>()
+        for (const s of members) composition.set(s.name, (composition.get(s.name) ?? 0) + 1)
+        const col = elite ? C.yellow : C.o2
+        badge(x, y, members.length, 9, col)
+        if (live) hits.push({ x, y, r: 13, pri: 2, id, tip: { title: `${members.length} mobs · ${n > 1 ? `${n} nearby groups` : 'linked pack'}`, color: col, line1: [...composition].map(([name, count]) => `${count} × ${name}`).join(' · '), line2: n > 1 ? 'Zoom in to split' : 'CMaNGOS Classic reference' } })
+        continue
+      }
+      const t = members[0]!, col = rankColor(t.rank), r = radius * (elite ? 1 : 0.6)
       if (hoverId === id) {
         ctx.beginPath()
         ctx.arc(x, y, r + 4, 0, Math.PI * 2)
@@ -362,25 +436,20 @@ function draw(): void {
       ctx.lineWidth = 1.5
       ctx.stroke()
       const lv = t.minLevel === t.maxLevel ? `${t.minLevel}` : `${t.minLevel}–${t.maxLevel}`
-      if (a === 1) hits.push({ x, y, r: radius + 3, pri: 1, id, tip: { title: t.name, color: col, line1: `Lv ${lv} · ${rankLabel(t.rank)}`, line2: `Source: Classic reference · ${t.verified ? 'Verified' : 'Unverified'}` } })
+      if (live) hits.push({ x, y, r: radius + 3, pri: 1, id, tip: { title: t.name, color: col, line1: `Lv ${lv} · ${rankLabel(t.rank)}`, line2: `Source: Classic reference · ${t.verified ? 'Verified' : 'Unverified'}` } })
     }
     ctx.globalAlpha = 1
   }
 
-  const objective = keyStops.find((s) => s.role === 'objective')
-  const stops = objective && ['inbound', 'bael'].includes(routeChoice.value) ? [...fullStops, objective] : fullStops
-  const selected = routeChoice.value === 'outbound' ? keyStops.slice(0, 2).map((s) => s.name)
-    : routeChoice.value === 'inbound' ? keyStops.slice(1).map((s) => s.name)
-    : routeChoice.value === 'bael' ? [objective?.name, 'Lord Incendius', "Bael'Gar"]
-    : routeChoice.value === 'prison' ? ['High Interrogator Gerstahn'] : fullStops.map((s) => s.name)
   const labels: { left: number; right: number; y: number }[] = []
   for (const s of [...stops].sort((a, b) => a.h - b.h)) {
     if (!onDeck(s.h)) continue
     const number = selected.indexOf(s.name) + 1
-    ctx.globalAlpha = fa(s.area)
+    const a = fa(s.area)
     const [x, y] = proj(s.u, s.h + 0.6, s.v)
-    for (const sp of s.own) {
+    for (const sp of state.spawnPoints && !state.simplify ? s.own : []) {
       if (!onDeck(sp.z)) continue
+      ctx.globalAlpha = a * fo(`spawn${sp.guid}`)
       const [px, py] = proj(sp.u, sp.z + 0.6, sp.v)
       if (Math.hypot(px - x, py - y) <= 16) continue
       ctx.beginPath()
@@ -400,9 +469,10 @@ function draw(): void {
       ctx.arc(px, py, 1.6, 0, Math.PI * 2)
       ctx.fillStyle = C.flamingo
       ctx.fill()
-      if (ctx.globalAlpha === 1) hits.push({ x: px, y: py, r: 9, pri: 2, id: `spawn${sp.guid}`, tip: { title: `${s.name} — spawn`, color: C.flamingo, line1: 'Classic reference spawn', line2: number && state.showRoute ? `Linked to stop ${number}` : '' } })
+      if (a === 1) hits.push({ x: px, y: py, r: 9, pri: 2, id: `spawn${sp.guid}`, tip: { title: `${s.name} — spawn`, color: C.flamingo, line1: 'Classic reference spawn', line2: number && state.showRoute ? `Linked to stop ${number}` : '' } })
     }
     const col = ROLE[s.role]?.color ?? C.mauve
+    ctx.globalAlpha = a * fo(s.name)
     ctx.save()
     ctx.shadowColor = col
     ctx.shadowBlur = 12
@@ -411,13 +481,23 @@ function draw(): void {
     ctx.fillStyle = C.mantle
     ctx.fill()
     ctx.restore()
-    ctx.beginPath()
-    ctx.arc(x, y, 11, 0, Math.PI * 2)
-    ctx.strokeStyle = col
-    ctx.lineWidth = 1.5
-    ctx.stroke()
-    icon(s.role, x, y, col)
-    if (state.showRoute && number) badge(x - 12, y - 12, number, 8)
+    // one marker: the stop number on a disc in the role's colour; the role icon only when there is no number
+    if (state.showRoute && number) badge(x, y, number, 11, col)
+    else {
+      ctx.beginPath()
+      ctx.arc(x, y, 11, 0, Math.PI * 2)
+      ctx.strokeStyle = col
+      ctx.lineWidth = 1.5
+      ctx.stroke()
+      icon(s.role, x, y, col)
+    }
+    if (selectedStop === s.name) {
+      ctx.beginPath()
+      ctx.arc(x, y, 15, 0, Math.PI * 2)
+      ctx.strokeStyle = col
+      ctx.lineWidth = 2
+      ctx.stroke()
+    }
     if (MAP === 36) label(s.name, x + 16, y + 4, C.text)
     else {
       ctx.font = `500 12px ${FONT}`
@@ -430,7 +510,7 @@ function draw(): void {
       }
     }
     const note = s.role === 'rare' ? 'Rare spawn — not always up' : ''
-    if (ctx.globalAlpha === 1)
+    if (a === 1)
       hits.push({ x, y, r: 13, pri: 3, id: s.name, tip: { title: s.name, color: col, line1: s.role === 'objective' ? 'Turn in Ironfel for the Shadowforge Key' : `${ROLE[s.role]?.label ?? s.role} · Lv ${s.lvl}`, line2: [state.showRoute && number ? `Stop ${number}` : '', note].filter(Boolean).join(' · ') } })
   }
   ctx.globalAlpha = 1
@@ -508,12 +588,16 @@ function label(text: string, x: number, y: number, col: string): void {
   ctx.fillText(text, x, y)
 }
 
-function hover(mx: number, my: number): void {
+function pick(mx: number, my: number): Hit | null {
   let best: Hit | null = null, bd = Infinity
   for (const h of hits) {
     const dd = Math.hypot(h.x - mx, h.y - my)
     if (dd <= h.r && h.pri * 100 - dd > (best ? best.pri * 100 - bd : -Infinity)) ((best = h), (bd = dd))
   }
+  return best
+}
+function hover(mx: number, my: number): void {
+  const best = pick(mx, my)
   const id = best?.id ?? null
   if (id === hoverId) return
   hoverId = id
@@ -536,12 +620,13 @@ function hideTip(): void {
 }
 
 // --- input ---
-let drag: { mode: 'pan' | 'orbit'; x: number; y: number } | null = null
+let drag: { mode: 'pan' | 'orbit'; x: number; y: number } | null = null, down = { x: 0, y: 0 }
 ui.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 && e.button !== 2) return
   e.preventDefault()
   ui.setPointerCapture(e.pointerId)
   drag = { mode: e.button === 2 || e.shiftKey ? 'orbit' : 'pan', x: e.offsetX, y: e.offsetY }
+  down = { x: e.offsetX, y: e.offsetY }
   hoverId = null
   hideTip()
   ui.style.cursor = drag.mode === 'pan' ? 'grabbing' : 'ns-resize'
@@ -563,7 +648,14 @@ const up = (): void => {
 }
 ui.addEventListener('pointerup', up)
 ui.addEventListener('click', (e) => {
+  if (Math.hypot(e.offsetX - down.x, e.offsetY - down.y) > 4) return // a drag, not a click
   if (e instanceof PointerEvent && e.pointerType === 'touch') hover(e.offsetX, e.offsetY)
+  const id = pick(e.offsetX, e.offsetY)?.id
+  selectedStop = id && allStops.some((s) => s.name === id) && selectedStop !== id ? id : null
+  req()
+})
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && selectedStop) ((selectedStop = null), req())
 })
 ui.addEventListener('pointercancel', up)
 ui.addEventListener('pointerleave', () => {
@@ -591,10 +683,14 @@ const onChange = (id: string, f?: (el: HTMLInputElement) => void): void =>
     req()
   })
 onChange('showRoute', (el) => (state.showRoute = el.checked))
-onChange('showTrash', (el) => (state.showTrash = el.checked))
+onChange('showNormal', (el) => (state.normal = el.checked))
+onChange('showElite', (el) => (state.elite = el.checked))
+onChange('showSpawns', (el) => (state.spawnPoints = el.checked))
+onChange('simplify', (el) => (state.simplify = el.checked))
 onChange('floor', (el) => (state.floor = el.value as Area))
 onChange('elevation')
 onChange('route-choice', () => {
+  selectedStop = null
   const note = $('route-note')
   note.hidden = routeChoice.value === 'full'
   note.textContent = routeChoice.value === 'outbound'
