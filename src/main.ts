@@ -53,23 +53,23 @@ const scene = new THREE.Scene()
 const EDGES = new URLSearchParams(location.search).get('edges') !== '0'
 const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { samples: 4, depthTexture: new THREE.DepthTexture(1, 1) })
 const edgeQuad = new FullScreenQuad(new THREE.ShaderMaterial({
-  uniforms: { color: { value: sceneTarget.texture }, depth: { value: sceneTarget.depthTexture }, px: { value: new THREE.Vector2() }, range: { value: 10000 } },
+  uniforms: { color: { value: sceneTarget.texture }, depth: { value: sceneTarget.depthTexture }, px: { value: new THREE.Vector2() }, range: { value: 10000 }, strength: { value: EDGES ? 0.75 : 0 } },
   depthTest: false,
   depthWrite: false,
   blending: THREE.NoBlending,
   vertexShader: 'varying vec2 p; void main(){ p = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D color, depth; uniform vec2 px; uniform float range; varying vec2 p;
+  fragmentShader: `uniform sampler2D color, depth; uniform vec2 px; uniform float range, strength; varying vec2 p;
     float d(vec2 o){ return texture2D(depth, p + o * px).r * range; }
     void main(){
       vec4 c = texture2D(color, p);
       float m = d(vec2(0.0));
       float lap = abs(d(vec2(1.0, 0.0)) + d(vec2(-1.0, 0.0)) - 2.0 * m) + abs(d(vec2(0.0, 1.0)) + d(vec2(0.0, -1.0)) - 2.0 * m);
       float e = c.a > 0.0 ? smoothstep(0.8, 2.5, lap) : 0.0;
-      gl_FragColor = vec4(c.rgb * (1.0 - 0.75 * e), c.a); }`,
+      gl_FragColor = vec4(c.rgb * (1.0 - strength * e), c.a); }`,
 }))
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 
-const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
+const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
 const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] } // Twinmap buildings3d.ts
@@ -131,7 +131,7 @@ function paint(p: Paint): THREE.Material {
     vertexShader: `attribute float layer; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       void main(){ n0 = normal; vUv = uv; vLayer = layer; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: `precision highp sampler2DArray;
-      uniform float lo, hi, cut; uniform int area; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
+      uniform float lo, hi, cut, walls; uniform int area; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       #ifdef ARRAY
       uniform sampler2DArray map;
       #elif defined(TEX)
@@ -139,7 +139,7 @@ function paint(p: Paint): THREE.Material {
       #endif
       ${AREA_OF}
       void main(){
-        if (w.y > cut) discard;
+        if (w.y > cut || (walls < 0.5 && abs(normalize(n).y) < 0.5)) discard;
         ${LYCEUM_CUT}
         #ifdef OPEN
         if (n0.y < -0.25) discard;
@@ -283,6 +283,55 @@ let hits: Hit[] = [], hoverId: string | null = null, raf = 0
 const fa = (a: Area): number => (state.floor === 'all' || state.floor === a ? 1 : DIM)
 const req = (): void => void (raf ||= requestAnimationFrame(() => ((raf = 0), draw())))
 const allStops = [...fullStops, ...keyStops]
+
+// X-ray: which route points, stops and spawns the scene hides from the camera. One GPU point per probe compares its
+// depth with the scene's (sceneTarget) and writes a pixel; the read back is async, so results land a frame late.
+const probes: number[] = []
+const probe = (u: number, h: number, v: number): number => (probes.push(u, h, v), probes.length / 3 - 1)
+const lineProbe = new Map<RouteLine, number>(), stopProbe = new Map<string, number>(), spawnProbe = new Map<number, number>()
+for (const l of cover.keys()) {
+  lineProbe.set(l, probes.length / 3)
+  l.h.forEach((h, i) => probe(l.at[i * 2]!, h + 0.3, l.at[i * 2 + 1]!))
+}
+for (const s of allStops) if (!stopProbe.has(s.name)) stopProbe.set(s.name, probe(s.u, s.h + 0.6, s.v))
+for (const s of spawns) spawnProbe.set(s.guid, probe(s.u, s.z + 0.4, s.v))
+const GW = 256, GH = Math.ceil(probes.length / 3 / GW)
+const gatherTarget = new THREE.WebGLRenderTarget(GW, GH)
+const gatherGeometry = new THREE.BufferGeometry()
+gatherGeometry.setAttribute('position', new THREE.Float32BufferAttribute(probes, 3))
+gatherGeometry.setAttribute('slot', new THREE.Float32BufferAttribute(Array.from({ length: probes.length / 3 }, (_, i) => i), 1))
+const gather = new THREE.Points(gatherGeometry, new THREE.ShaderMaterial({
+  uniforms: { depth: { value: sceneTarget.depthTexture }, grid: { value: new THREE.Vector2(GW, GH) } },
+  depthTest: false,
+  depthWrite: false,
+  blending: THREE.NoBlending,
+  vertexShader: `attribute float slot; uniform vec2 grid; varying vec3 at;
+    void main(){
+      vec4 c = projectionMatrix * viewMatrix * vec4(position, 1.0);
+      at = c.xyz / c.w * 0.5 + 0.5;
+      vec2 cell = vec2(mod(slot, grid.x), floor(slot / grid.x));
+      gl_Position = vec4((cell + 0.5) / grid * 2.0 - 1.0, 0.0, 1.0);
+      gl_PointSize = 1.0; }`,
+  // hidden: the scene is over 1.5 yd nearer than the probe (ortho depth spans the camera's 10000 yd)
+  fragmentShader: `uniform sampler2D depth; varying vec3 at;
+    void main(){
+      bool on = all(greaterThan(at.xy, vec2(0.0))) && all(lessThan(at.xy, vec2(1.0)));
+      gl_FragColor = vec4(on && (at.z - texture2D(depth, at.xy).r) * 10000.0 > 1.5 ? 1.0 : 0.0, 0.0, 0.0, 1.0); }`,
+}))
+gather.frustumCulled = false
+const gatherScene = new THREE.Scene()
+gatherScene.add(gather)
+let hidden: Uint8Array = new Uint8Array(GW * GH * 4), reading = false
+const behind = (i: number | undefined): boolean => i !== undefined && hidden[i * 4]! > 127
+function readHidden(): void {
+  if (reading) return
+  reading = true
+  renderer.readRenderTargetPixelsAsync(gatherTarget, 0, 0, GW, GH, new Uint8Array(GW * GH * 4)).then((b) => {
+    reading = false
+    const next = b as Uint8Array
+    if (next.some((x, i) => x !== hidden[i])) ((hidden = next), req())
+  }, () => (reading = false))
+}
 /** What stays bright while something is hovered or a stop is selected: that item, and its stop and spawn points. */
 function keepSet(): Set<string> | null {
   const id = hoverId ?? selectedStop
@@ -326,12 +375,13 @@ function draw(): void {
     const us = legPts.map((p) => p[0]), vs = legPts.map((p) => p[2])
     uniforms.focus.value.set(Math.min(...us) - 20, Math.min(...vs) - 20, Math.max(...us) + 20, Math.max(...vs) + 20)
   } else uniforms.focus.value.set(-1e9, -1e9, 1e9, 1e9)
-  if (EDGES) {
-    renderer.setRenderTarget(sceneTarget)
-    renderer.render(scene, camera)
-    renderer.setRenderTarget(null)
-    edgeQuad.render(renderer)
-  } else renderer.render(scene, camera)
+  renderer.setRenderTarget(sceneTarget)
+  renderer.render(scene, camera)
+  renderer.setRenderTarget(gatherTarget)
+  renderer.render(gatherScene, camera)
+  renderer.setRenderTarget(null)
+  edgeQuad.render(renderer)
+  readHidden()
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, W, H)
   ctx.lineCap = 'round'
@@ -348,13 +398,15 @@ function draw(): void {
     // gather the runs, then draw lowest first so upper paths cross over lower ones
     const runs: { s: string; points: [number, number][]; h: number }[] = []
     for (const l of activeLines()) {
+      const first = lineProbe.get(l), seen = (k: number): boolean => first === undefined || !behind(first + k - 1) || !behind(first + k)
       const style = (k: number): string => {
         if (!onDeck((l.h[k - 1]! + l.h[k]!) / 2)) return 'hidden'
         if (l.lava?.includes(k)) return 'lava'
         if (l.breaks?.includes(k) || l.gaps.includes(k) || l.gaps.includes(k - 1)) return 'gap'
-        if (l.side) return 'side'
+        if (l.side) return seen(k) ? 'side' : 'side-behind'
         const base = MAP === 230 && (l.h[k - 1]! + l.h[k]!) / 2 < deck ? 'lower' : 'main', c = cover.get(l)
-        return c && c[k - 1]! <= cut && c[k]! <= cut ? `${base}-under` : base
+        if (c && c[k - 1]! <= cut && c[k]! <= cut) return `${base}-under`
+        return seen(k) ? base : `${base}-behind`
       }
       let k = 1
       while (k < l.h.length) {
@@ -365,15 +417,16 @@ function draw(): void {
       }
     }
     for (const { s: style, points, h } of runs.sort((a, b) => a.h - b.h)) {
-      const under = style.endsWith('-under'), s = style.replace('-under', '')
+      const under = style.endsWith('-under'), hid = style.endsWith('-behind'), s = style.replace(/-(under|behind)$/, '')
       ctx.globalAlpha = focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25
       if (under) ctx.globalAlpha *= 0.55
+      if (hid) ctx.globalAlpha *= 0.35
       ctx.beginPath()
       points.forEach(([x, y], j) => {
         j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
       })
       if (s === 'main' || s === 'lower') {
-        ctx.setLineDash(under ? [5, 5] : [])
+        ctx.setLineDash(under ? [5, 5] : hid ? [3, 5] : [])
         ctx.strokeStyle = C.crust
         ctx.lineWidth = 7
         ctx.stroke()
@@ -390,7 +443,7 @@ function draw(): void {
         ctx.lineWidth = 2.5
       }
       ctx.stroke()
-      if (MAP === 230 && !under && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
+      if (MAP === 230 && !under && !hid && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
       ctx.globalAlpha = routeA
     }
     ctx.setLineDash([])
@@ -453,7 +506,7 @@ function draw(): void {
       const elite = members.some((s) => s.rank.includes('elite'))
       const zoomIn = elite ? eliteIn : normalIn, live = a === 1 && zoomIn > 0.5
       if (!zoomIn) continue
-      ctx.globalAlpha = a * (elite ? 1 : 0.45) * fo(id) * zoomIn
+      ctx.globalAlpha = a * (elite ? 1 : 0.45) * fo(id) * zoomIn * (members.every((m) => behind(spawnProbe.get(m.guid))) ? 0.4 : 1)
       if (members.length > 1) {
         const composition = new Map<string, number>()
         for (const s of members) composition.set(s.name, (composition.get(s.name) ?? 0) + 1)
@@ -495,7 +548,7 @@ function draw(): void {
     const [x, y] = proj(s.u, s.h + 0.6, s.v)
     for (const sp of state.spawnPoints && !state.simplify ? s.own : []) {
       if (!onDeck(sp.z)) continue
-      ctx.globalAlpha = a * fo(`spawn${sp.guid}`)
+      ctx.globalAlpha = a * fo(`spawn${sp.guid}`) * (behind(spawnProbe.get(sp.guid)) ? 0.4 : 1)
       const [px, py] = proj(sp.u, sp.z + 0.6, sp.v)
       if (Math.hypot(px - x, py - y) <= 16) continue
       if (keep?.has(s.name)) {
@@ -521,7 +574,7 @@ function draw(): void {
       if (a === 1) hits.push({ x: px, y: py, r: 9, pri: 2, id: `spawn${sp.guid}`, tip: { title: `${s.name} — spawn`, color: C.flamingo, line1: 'Classic reference spawn', line2: number && state.showRoute ? `Linked to stop ${number}` : '' } })
     }
     const col = ROLE[s.role]?.color ?? C.mauve
-    ctx.globalAlpha = a * fo(s.name)
+    ctx.globalAlpha = a * fo(s.name) * (behind(stopProbe.get(s.name)) ? 0.4 : 1)
     ctx.save()
     ctx.shadowColor = col
     ctx.shadowBlur = 12
@@ -547,6 +600,7 @@ function draw(): void {
       ctx.lineWidth = 2
       ctx.stroke()
     }
+    ctx.globalAlpha = a * fo(s.name) // the label stays readable when the stop is behind a wall
     if (MAP === 36) label(s.name, x + 16, y + 4, C.text)
     else {
       ctx.font = `500 12px ${FONT}`
@@ -733,6 +787,14 @@ const onChange = (id: string, f?: (el: HTMLInputElement) => void): void =>
   })
 onChange('showRoute', (el) => (state.showRoute = el.checked))
 onChange('showProps', (el) => (d.props.visible = el.checked))
+onChange('showWalls', (el) => {
+  uniforms.walls.value = el.checked ? 1 : 0
+  // with the basin walls gone the outlines would trace the holes under the liquids: let liquids give the depth instead
+  d.group.traverse((o) => {
+    const m = (o as THREE.Mesh).material
+    for (const x of Array.isArray(m) ? m : m ? [m] : []) if ((x as THREE.ShaderMaterial).uniforms?.opacity) x.depthWrite = !el.checked
+  })
+})
 onChange('showNormal', (el) => (state.normal = el.checked))
 onChange('showElite', (el) => (state.elite = el.checked))
 onChange('showSpawns', (el) => (state.spawnPoints = el.checked))

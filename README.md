@@ -27,6 +27,9 @@ A path drawn dashed and faint runs under an upper floor; it turns solid when Ele
 Hovering a stop keeps its own level of the route bright and shows the lines to its reference spawns.
 Props hides the doodads (chains, banners, cages, crates).
 Platform edges, wall tops and silhouettes get a dark outline (from the depth buffer); `?edges=0` turns it off.
+Route stretches, stops and mobs hidden behind walls from the current view draw faint (x-ray, from the depth buffer).
+Walls off drops the buildings' steep faces, leaving outlined floors. `npm run report` lists route segments that
+cross a wall at chest height; the gate test fails if solid crossings rise above today's count.
 Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
 and gray route dots indicate missing or unconfirmed floor support.
 

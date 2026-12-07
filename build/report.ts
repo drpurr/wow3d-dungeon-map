@@ -3,8 +3,9 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { surfaces } from './floors'
+import { crossings, walls } from './walls'
 import { loadSpawns, type Spawn } from './spawns'
-import type { HeightedRoute } from './route'
+import type { HeightedRoute, RouteLine } from './route'
 import { matchesEncounter } from '../src/encounters'
 
 const ROOT = resolve(import.meta.dirname, '..'), DATA = join(ROOT, 'public', 'data'), MAP = Number(process.env.MAP ?? 36)
@@ -37,6 +38,16 @@ for (const x of off) {
 
 console.log('\nroute points with no surface in climb reach (height interpolated):')
 route.lines.forEach((l, i) => l.gaps.length && console.log(`  line ${i}${l.side ? ' (side)' : ''}: points ${l.gaps.join(', ')}`))
+
+const tris = walls(DATA, MAP)
+console.log('\nroute segments crossing a wall at chest height (gap: height interpolated; door frames count too):')
+const routes: [string, RouteLine[]][] = [['full', route.lines]]
+if (route.keyRun) routes.push(['shadowforge', [...route.keyRun.lines]], ['prison', [route.keyRun.prison]], ['bael', route.keyRun.bael ? [route.keyRun.bael] : []])
+for (const [name, lines] of routes) {
+  const found = crossings(lines, tris)
+  console.log(`  ${name}: ${found.filter((c) => !c.gap).length} solid, ${found.filter((c) => c.gap).length} in gaps`)
+  for (const c of found) console.log(`    line ${c.line} point ${c.point} at ${c.u.toFixed(0)}, ${c.v.toFixed(0)}, ${c.h.toFixed(0)}${c.gap ? ' (gap)' : ''}`)
+}
 
 if (MAP !== 36) process.exit(0)
 

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { surfaces, type Surfaces } from './floors'
+import { crossings, walls } from './walls'
 import type { Spawn } from './spawns'
 import type { HeightedRoute } from './route'
 import { matchesEncounter } from '../src/encounters'
@@ -114,4 +115,16 @@ test.skipIf(process.env.MAP !== '230' && !existsSync(brdPath))('Blackrock Depths
   expect(detour).toBeGreaterThan(0)
   expect(lyceum.breaks).not.toContain(detour)
   expect(lyceum.lava).not.toContain(detour)
+})
+
+// Today's counts of solid (non-gap) route segments through a wall, per map: fixes may lower them, nothing may raise them.
+const WALL_BASELINE: Record<number, number> = { 36: 8, 230: 20 }
+describe('route segments through walls stay at or under the baseline', () => {
+  test.each(Object.keys(WALL_BASELINE).map(Number))('map %i', (map) => {
+    const file = join(DATA, `i${map}`, 'route.json')
+    if (!existsSync(file)) return
+    const r = JSON.parse(readFileSync(file, 'utf8')) as HeightedRoute
+    const lines = [...r.lines, ...(r.keyRun ? [...r.keyRun.lines, r.keyRun.prison, ...(r.keyRun.bael ? [r.keyRun.bael] : [])] : [])]
+    expect(crossings(lines, walls(DATA, map)).filter((c) => !c.gap).length).toBeLessThanOrEqual(WALL_BASELINE[map]!)
+  }, 60000)
 })
