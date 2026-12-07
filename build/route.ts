@@ -229,7 +229,23 @@ function shadowforgeRun(r: Route, s: Surfaces, start: number, stops: RouteStop[]
   }
 }
 
+/** BRD's Giant Doors (a game object, not in the export), closed by the Shadowforge Lock: a bridge over the road
+ * between the -46 ledges on either side, toward Angerforge. */
+const GATE = { a: [17158, 16328], b: [17189, 16355], h: -46.2, half: 5 } as const
+function withGate(s: Surfaces): Surfaces {
+  const [au, av] = GATE.a, du = GATE.b[0] - au, dv = GATE.b[1] - av, len2 = du * du + dv * dv
+  return {
+    ...s,
+    at(u, v) {
+      const found = s.at(u, v), t = Math.max(0, Math.min(1, ((u - au) * du + (v - av) * dv) / len2))
+      if (Math.hypot(u - au - du * t, v - av - dv * t) > GATE.half || found.some((z) => Math.abs(z - GATE.h) < 1)) return found
+      return [...found, GATE.h].sort((a, b) => b - a)
+    },
+  }
+}
+
 export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): HeightedRoute {
+  if (map === 230) s = withGate(s)
   const r = routeOf(map), pins = PIN_HEIGHTS[map] ?? {}
   const entrance = map === 230 ? pins['Blackrock Depths'] : Object.entries(pins).find(([k]) => !r.stops.some((st) => st[1] === k) && /^The /.test(k))?.[1]
   if (entrance === undefined) throw new Error(`no entrance height in Twinmap's PIN_HEIGHTS for map ${map}`)
@@ -262,6 +278,9 @@ export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): Height
     const l = mains[1]!
     mains[1] = { ...l, at: [...l.at.slice(0, 99 * 2), 17478, 15724, 17494, 15708, 17504, 15708, 17506, 15706,
       17508, 15706, 17522, 15692, 17524, 15692, 17532, 15684, 17590, 15684, ...l.at.slice(104 * 2)] }
+    // From the Shadowforge Lock (point 43) to Angerforge (50) over the Giant Doors it closes, not up the cliff.
+    mains[1].at = [...mains[1].at.slice(0, 44 * 2), 17124, 16488, 17146, 16470, 17194, 16410, 17204, 16386, 17190, 16362,
+      17154, 16326, 17130, 16310, 17106, 16310, 17052, 16370, 17028, 16394, ...mains[1].at.slice(50 * 2)]
   }
   const all = mains.flatMap((l) => l.at), walked = walkLine(all, entrance, s, undefined, anchorsOf(all))
   const lines: HeightedRoute['lines'] = []

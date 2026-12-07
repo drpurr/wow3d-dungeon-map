@@ -8,6 +8,9 @@ import type { HeightedRoute, RouteLine } from '../build/route'
 
 const MAP = new URLSearchParams(location.search).get('map') === '230' ? 230 : 36
 const C = { mantle: '#181825', crust: '#11111b', text: '#cdd6f4', sub0: '#a6adc8', o2: '#9399b2', lav: '#b4befe', sapph: '#74c7ec', yellow: '#f9e2af', peach: '#fab387', red: '#f38ba8', mauve: '#cba6f7', flamingo: '#f2cdcd' }
+const MARKS: Record<number, { name: string; u: number; v: number; h: number; line1: string; line2: string }[]> = {
+  230: [{ name: 'The Shadowforge Lock', u: 17116, v: 16451, h: -60.1, line1: 'Interact to close the Giant Doors', line2: 'The closed doors bridge the road to General Angerforge' }],
+}
 const ROLE: Record<string, { color: string; label: string }> = { boss: { color: C.red, label: 'Boss' }, rare: { color: C.sapph, label: 'Rare' }, optional: { color: C.peach, label: 'Optional' }, objective: { color: C.yellow, label: 'Quest objective' } }
 const FONT = 'Inter, system-ui, sans-serif'
 const TILT = (30 * Math.PI) / 180
@@ -665,6 +668,25 @@ function draw(): void {
     const note = s.role === 'rare' ? 'Rare spawn — not always up' : ''
     if (a === 1)
       hits.push({ x, y, r: 13, pri: 3, id: s.name, tip: { title: s.name, color: col, line1: s.role === 'objective' ? 'Turn in Ironfel for the Shadowforge Key' : `${ROLE[s.role]?.label ?? s.role} · Lv ${s.lvl}`, line2: [state.showRoute && number ? `Stop ${number}` : '', note].filter(Boolean).join(' · ') } })
+  }
+  // things to use on the way (Classic DB game object positions)
+  for (const m of state.showRoute ? (MARKS[MAP] ?? []) : []) {
+    if (!onDeck(m.h)) continue
+    const [x, y] = proj(m.u, m.h + 0.6, m.v)
+    ctx.globalAlpha = fo(m.name)
+    ctx.beginPath()
+    ctx.moveTo(x, y - 10), ctx.lineTo(x + 10, y), ctx.lineTo(x, y + 10), ctx.lineTo(x - 10, y), ctx.closePath()
+    ctx.fillStyle = C.mantle
+    ctx.fill()
+    ctx.strokeStyle = C.yellow
+    ctx.lineWidth = 1.5
+    ctx.stroke()
+    ctx.font = `700 12px ${FONT}`
+    ctx.fillStyle = C.yellow
+    ctx.textAlign = 'center'
+    ctx.fillText('!', x, y + 4)
+    ctx.textAlign = 'left'
+    hits.push({ x, y, r: 12, pri: 3, id: m.name, tip: { title: m.name, color: C.yellow, line1: m.line1, line2: m.line2 } })
   }
   ctx.globalAlpha = 1
 }
