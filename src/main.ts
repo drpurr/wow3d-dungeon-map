@@ -1,6 +1,7 @@
 // The route map viewer (index.html), built from the user's Claude Design mockup: the dungeon in three.js under a 2D
 // layer with the route, stops, spawns and labels. Axes as src/scene.ts: three x = u, y = height, z = v.
 import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { DATA, loadDungeon, squareKey, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
 import type { HeightedRoute, RouteLine } from '../build/route'
@@ -47,6 +48,25 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
 renderer.setClearColor(0, 0)
 wrap.prepend(renderer.domElement)
 const scene = new THREE.Scene()
+// Outlines: dark lines where the depth breaks (platform edges, wall tops, silhouettes), from our own depth so the
+// height cut holds. The second difference is zero on any plane, so floors and slopes get none. ?edges=0 turns it off.
+const EDGES = new URLSearchParams(location.search).get('edges') !== '0'
+const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { samples: 4, depthTexture: new THREE.DepthTexture(1, 1) })
+const edgeQuad = new FullScreenQuad(new THREE.ShaderMaterial({
+  uniforms: { color: { value: sceneTarget.texture }, depth: { value: sceneTarget.depthTexture }, px: { value: new THREE.Vector2() }, range: { value: 10000 } },
+  depthTest: false,
+  depthWrite: false,
+  blending: THREE.NoBlending,
+  vertexShader: 'varying vec2 p; void main(){ p = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D color, depth; uniform vec2 px; uniform float range; varying vec2 p;
+    float d(vec2 o){ return texture2D(depth, p + o * px).r * range; }
+    void main(){
+      vec4 c = texture2D(color, p);
+      float m = d(vec2(0.0));
+      float lap = abs(d(vec2(1.0, 0.0)) + d(vec2(-1.0, 0.0)) - 2.0 * m) + abs(d(vec2(0.0, 1.0)) + d(vec2(0.0, -1.0)) - 2.0 * m);
+      float e = c.a > 0.0 ? smoothstep(0.8, 2.5, lap) : 0.0;
+      gl_FragColor = vec4(c.rgb * (1.0 - 0.75 * e), c.a); }`,
+}))
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 
 const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
@@ -306,7 +326,12 @@ function draw(): void {
     const us = legPts.map((p) => p[0]), vs = legPts.map((p) => p[2])
     uniforms.focus.value.set(Math.min(...us) - 20, Math.min(...vs) - 20, Math.max(...us) + 20, Math.max(...vs) + 20)
   } else uniforms.focus.value.set(-1e9, -1e9, 1e9, 1e9)
-  renderer.render(scene, camera)
+  if (EDGES) {
+    renderer.setRenderTarget(sceneTarget)
+    renderer.render(scene, camera)
+    renderer.setRenderTarget(null)
+    edgeQuad.render(renderer)
+  } else renderer.render(scene, camera)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, W, H)
   ctx.lineCap = 'round'
@@ -735,6 +760,8 @@ new ResizeObserver(() => {
   dpr = devicePixelRatio || 1
   renderer.setPixelRatio(dpr)
   renderer.setSize(W, H, false)
+  sceneTarget.setSize(W * dpr, H * dpr)
+  ;(edgeQuad.material as THREE.ShaderMaterial).uniforms.px!.value.set(1 / W, 1 / H) // one CSS pixel
   ui.width = Math.round(W * dpr)
   ui.height = Math.round(H * dpr)
   if (!framed) (resetCam(), (framed = true))
