@@ -95,7 +95,7 @@ function paint(p: Paint): THREE.Material {
             + share.z * textureGrad(pile, vec3(laid, ids.z), dx, dy).rgb + share.w * textureGrad(pile, vec3(laid, ids.w), dx, dy).rgb) / whole;
           vec3 c = own * (0.45 + 0.7*abs(normalize(n).y)) * 0.9;
           float hf = clamp((w.y-lo)/(hi-lo),0.0,1.0);
-          c *= 0.7 + 0.3*hf;
+          c *= mix(vec3(0.62,0.68,0.85), vec3(1.0), hf); // low ground darker and cooler
           ${DIMMED}
           gl_FragColor = vec4(c, 1.0); }`,
     })
@@ -136,7 +136,7 @@ function paint(p: Paint): THREE.Material {
         #endif
         vec3 c = t.rgb * light * 0.9;
         float hf = clamp((w.y-lo)/(hi-lo),0.0,1.0);
-        c *= 0.7 + 0.3*hf;
+        c *= mix(vec3(0.62,0.68,0.85), vec3(1.0), hf);
         #else
         float h = clamp((w.y-lo)/(hi-lo),0.0,1.0);
         vec3 c = mix(vec3(0.192,0.196,0.267), vec3(0.345,0.357,0.439), h) * light;
@@ -308,6 +308,8 @@ function draw(): void {
   ctx.globalAlpha = routeA
   if (state.showRoute) {
     // runs of one style, so dashes stay continuous
+    // gather the runs, then draw lowest first so upper paths cross over lower ones
+    const runs: { s: string; points: [number, number][]; h: number }[] = []
     for (const l of activeLines()) {
       const style = (k: number): string => {
         if (!onDeck((l.h[k - 1]! + l.h[k]!) / 2)) return 'hidden'
@@ -320,32 +322,34 @@ function draw(): void {
         const s = style(k), run = [k - 1]
         while (k < l.h.length && style(k) === s) run.push(k++)
         if (s === 'hidden' || (s === 'side' && state.simplify)) continue
-        const points = run.map((i) => proj(l.at[i * 2]!, l.h[i]! + 0.3, l.at[i * 2 + 1]!))
-        ctx.beginPath()
-        points.forEach(([x, y], j) => {
-          j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
-        })
-        if (s === 'main' || s === 'lower') {
-          ctx.setLineDash([])
-          ctx.strokeStyle = C.crust
-          ctx.lineWidth = 7
-          ctx.stroke()
-          ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
-          ctx.lineWidth = 3.5
-        } else if (s === 'side') {
-          ctx.globalAlpha *= 0.7
-          ctx.setLineDash([6, 5])
-          ctx.strokeStyle = C.lav
-          ctx.lineWidth = 2
-        } else {
-          ctx.setLineDash(s === 'lava' ? [2, 6] : [0.5, 6])
-          ctx.strokeStyle = s === 'lava' ? C.peach : C.o2
-          ctx.lineWidth = 2.5
-        }
-        ctx.stroke()
-        if (MAP === 230 && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
-        ctx.globalAlpha = routeA
+        runs.push({ s, points: run.map((i) => proj(l.at[i * 2]!, l.h[i]! + 0.3, l.at[i * 2 + 1]!)), h: run.reduce((sum, i) => sum + l.h[i]!, 0) / run.length })
       }
+    }
+    for (const { s, points } of runs.sort((a, b) => a.h - b.h)) {
+      ctx.beginPath()
+      points.forEach(([x, y], j) => {
+        j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
+      })
+      if (s === 'main' || s === 'lower') {
+        ctx.setLineDash([])
+        ctx.strokeStyle = C.crust
+        ctx.lineWidth = 7
+        ctx.stroke()
+        ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
+        ctx.lineWidth = 3.5
+      } else if (s === 'side') {
+        ctx.globalAlpha *= 0.7
+        ctx.setLineDash([6, 5])
+        ctx.strokeStyle = C.lav
+        ctx.lineWidth = 2
+      } else {
+        ctx.setLineDash(s === 'lava' ? [2, 6] : [0.5, 6])
+        ctx.strokeStyle = s === 'lava' ? C.peach : C.o2
+        ctx.lineWidth = 2.5
+      }
+      ctx.stroke()
+      if (MAP === 230 && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
+      ctx.globalAlpha = routeA
     }
     ctx.setLineDash([])
     ctx.globalAlpha = 1
