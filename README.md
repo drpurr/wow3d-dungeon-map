@@ -23,6 +23,8 @@ packs fold into one badge. Normal trash starts hidden: tick Normal trash to show
 Spawn points have their own boxes, and Simplify hides all three plus the side ways. Hovering anything fades the rest;
 clicking a stop highlights the leg from the stop before it (or the entrance) and dims the dungeon outside it. Esc or a
 click on empty map clears it.
+A path drawn dashed and faint runs under an upper floor; it turns solid when Elevation cuts that floor away.
+Hovering a stop keeps its own level of the route bright and shows the lines to its reference spawns.
 Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
 and gray route dots indicate missing or unconfirmed floor support.
 

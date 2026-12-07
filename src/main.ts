@@ -1,7 +1,7 @@
 // The route map viewer (index.html), built from the user's Claude Design mockup: the dungeon in three.js under a 2D
 // layer with the route, stops, spawns and labels. Axes as src/scene.ts: three x = u, y = height, z = v.
 import * as THREE from 'three'
-import { DATA, loadDungeon, type Paint } from './scene'
+import { DATA, loadDungeon, squareKey, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
 import type { HeightedRoute, RouteLine } from '../build/route'
 
@@ -153,6 +153,15 @@ const [d, route, allSpawns] = await Promise.all([loadDungeon(MAP, paint, { dxt: 
 scene.add(d.group)
 status.remove()
 const spawns = allSpawns.filter((s) => !s.hidden)
+// shortcut: same box as LYCEUM_CUT, whose rock is discarded on screen, so it hides nothing
+const lyceum = (u: number, v: number, h: number): boolean => MAP === 230 && h > -76 && u > 17460 && u < 17620 && v > 15655 && v < 15770
+/** The lowest dungeon surface at least 4 yd over each route point (Infinity for open sky): the path runs under it. */
+const cover = new Map<RouteLine, number[]>()
+for (const l of [...route.lines, ...(route.keyRun ? [...route.keyRun.lines, route.keyRun.prison, ...(route.keyRun.bael ? [route.keyRun.bael] : [])] : [])])
+  cover.set(l, l.h.map((h, i) => {
+    const u = l.at[i * 2]!, v = l.at[i * 2 + 1]!
+    return Math.min(Infinity, ...(d.surfaces.get(squareKey(u, v)) ?? []).filter((s) => s > h + 4 && !lyceum(u, v, s)))
+  }))
 const topCut = Math.ceil(route.top + 12)
 uniforms.cut.value = topCut
 uniforms.lo.value = d.box.min.y
@@ -305,6 +314,9 @@ function draw(): void {
   hits = []
 
   const routeA = keep ? 0.25 : 1
+  // a focused stop keeps its own level of the route bright (BRD's two levels split at deck)
+  const focusStop = keep && MAP === 230 ? allStops.find((s) => keep.has(s.name)) : undefined
+  const focusBand = focusStop ? focusStop.h < deck : null
   ctx.globalAlpha = routeA
   if (state.showRoute) {
     // runs of one style, so dashes stay continuous
@@ -315,7 +327,9 @@ function draw(): void {
         if (!onDeck((l.h[k - 1]! + l.h[k]!) / 2)) return 'hidden'
         if (l.lava?.includes(k)) return 'lava'
         if (l.breaks?.includes(k) || l.gaps.includes(k) || l.gaps.includes(k - 1)) return 'gap'
-        return l.side ? 'side' : MAP === 230 && (l.h[k - 1]! + l.h[k]!) / 2 < deck ? 'lower' : 'main'
+        if (l.side) return 'side'
+        const base = MAP === 230 && (l.h[k - 1]! + l.h[k]!) / 2 < deck ? 'lower' : 'main', c = cover.get(l)
+        return c && c[k - 1]! <= cut && c[k]! <= cut ? `${base}-under` : base
       }
       let k = 1
       while (k < l.h.length) {
@@ -325,13 +339,16 @@ function draw(): void {
         runs.push({ s, points: run.map((i) => proj(l.at[i * 2]!, l.h[i]! + 0.3, l.at[i * 2 + 1]!)), h: run.reduce((sum, i) => sum + l.h[i]!, 0) / run.length })
       }
     }
-    for (const { s, points } of runs.sort((a, b) => a.h - b.h)) {
+    for (const { s: style, points, h } of runs.sort((a, b) => a.h - b.h)) {
+      const under = style.endsWith('-under'), s = style.replace('-under', '')
+      ctx.globalAlpha = focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25
+      if (under) ctx.globalAlpha *= 0.55
       ctx.beginPath()
       points.forEach(([x, y], j) => {
         j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
       })
       if (s === 'main' || s === 'lower') {
-        ctx.setLineDash([])
+        ctx.setLineDash(under ? [5, 5] : [])
         ctx.strokeStyle = C.crust
         ctx.lineWidth = 7
         ctx.stroke()
@@ -348,7 +365,7 @@ function draw(): void {
         ctx.lineWidth = 2.5
       }
       ctx.stroke()
-      if (MAP === 230 && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
+      if (MAP === 230 && !under && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
       ctx.globalAlpha = routeA
     }
     ctx.setLineDash([])
@@ -456,14 +473,17 @@ function draw(): void {
       ctx.globalAlpha = a * fo(`spawn${sp.guid}`)
       const [px, py] = proj(sp.u, sp.z + 0.6, sp.v)
       if (Math.hypot(px - x, py - y) <= 16) continue
-      ctx.beginPath()
-      ctx.moveTo(px, py)
-      ctx.lineTo(x, y)
-      ctx.setLineDash([3, 3])
-      ctx.strokeStyle = C.flamingo
-      ctx.lineWidth = 1.2
-      ctx.stroke()
-      ctx.setLineDash([])
+      if (keep?.has(s.name)) {
+        // leader lines only for the focused stop: drawn for all, they cut across the whole map
+        ctx.beginPath()
+        ctx.moveTo(px, py)
+        ctx.lineTo(x, y)
+        ctx.setLineDash([3, 3])
+        ctx.strokeStyle = C.flamingo
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+        ctx.setLineDash([])
+      }
       ctx.fillStyle = C.mantle
       ctx.fillRect(px - 5, py - 5, 10, 10)
       ctx.strokeStyle = C.flamingo

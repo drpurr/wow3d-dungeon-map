@@ -159,7 +159,13 @@ async function propModel(file: number): Promise<{ top: number; parts: [THREE.Buf
   return { top: h.low + h.tall, parts: out }
 }
 
-export interface Loaded { group: THREE.Group; buildings: THREE.Group; props: THREE.Group; ground: THREE.Group; box: THREE.Box3 }
+export interface Loaded {
+  group: THREE.Group; buildings: THREE.Group; props: THREE.Group; ground: THREE.Group; box: THREE.Box3
+  /** Every up-facing dungeon surface height in each ground square, by squareKey. */
+  surfaces: Map<number, number[]>
+}
+/** The key of the ground square holding a point (u east, v south, yards). */
+export const squareKey = (u: number, v: number): number => Math.floor(v / STEP) * CELLS + Math.floor(u / STEP)
 
 /** paint makes the material of each run; open is set for Twinmap's placed kind 2 (a dungeon building), whose material
  * should discard what faces down, as Twinmap's openTop does (renderer/src/buildings3d.ts), or cave vaults hide the
@@ -214,7 +220,7 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
 
   // the ground, block by block: heights/<column>/<row>.bin, 129 x 129 from the north-west corner; levels/6/ the same
   // grid's water levels and what each square holds (Twinmap shared/levels.ts)
-  const lowest = lowestFloors(floors), pile = look?.dxt ? await groundPile(dir) : null
+  const surfaces = new Map<number, number[]>(), lowest = lowestFloors(floors, surfaces), pile = look?.dxt ? await groundPile(dir) : null
   for (const [column, row] of await groundBlocks(map)) {
     const h = new Int16Array(await inflated(`${dir}/heights/${column}/${row}.bin`))
     const lv = await inflated(`${dir}/levels/6/${column}/${row}.bin`).catch(() => null)
@@ -247,7 +253,7 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   }
 
   const box = new THREE.Box3().setFromObject(buildings)
-  return { group, buildings, props, ground, box }
+  return { group, buildings, props, ground, box, surfaces }
 }
 
 /** The blocks with ground heights, from the export report's file list. */
@@ -266,12 +272,15 @@ const ROOF = 6
 /** Ground squares a side of the whole map (64 blocks of 128): the key of a square is row * CELLS + column. */
 const CELLS = 64 * 128
 
-/** The lowest up-facing surface of the dungeon's buildings in each ground square, by the square's key. */
-function lowestFloors(floors: { mesh: THREE.Mesh; liquid: boolean[] }[]): Map<number, number> {
+/** The lowest up-facing surface of the dungeon's buildings in each ground square, by the square's key; all gets every one. */
+function lowestFloors(floors: { mesh: THREE.Mesh; liquid: boolean[] }[], all: Map<number, number[]>): Map<number, number> {
   const out = new Map<number, number>()
   const put = (u: number, v: number, h: number): void => {
-    const k = Math.floor(v / STEP) * CELLS + Math.floor(u / STEP), was = out.get(k)
+    const k = squareKey(u, v), was = out.get(k)
     if (was === undefined || h < was) out.set(k, h)
+    const list = all.get(k)
+    if (!list) all.set(k, [h])
+    else if (!list.some((x) => Math.abs(x - h) < 1)) list.push(h)
   }
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3()
   for (const { mesh, liquid } of floors) {
