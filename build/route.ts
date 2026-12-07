@@ -302,8 +302,23 @@ export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): Height
   return { key: r.key, map, ...(r.rough ? { rough: true } : {}), source: 'Forever Dungeon Routes via twinmap shared/dungeon-routes.ts', lines, stops, top, keyRun }
 }
 
+/** Every line of a route, key run included, sampled about every 2 yards as [u, v, h]. */
+export function routePoints(r: HeightedRoute): [number, number, number][] {
+  const lines = [...r.lines, ...(r.keyRun ? [...r.keyRun.lines, r.keyRun.prison, ...(r.keyRun.bael ? [r.keyRun.bael] : [])] : [])]
+  const out: [number, number, number][] = []
+  for (const l of lines) for (let k = 0; k < l.h.length; k++) {
+    const u = l.at[k * 2]!, v = l.at[k * 2 + 1]!, h = l.h[k]!
+    if (k) {
+      const pu = l.at[k * 2 - 2]!, pv = l.at[k * 2 - 1]!, ph = l.h[k - 1]!, steps = Math.ceil(Math.hypot(u - pu, v - pv) / 2)
+      for (let i = 1; i < steps; i++) out.push([pu + ((u - pu) * i) / steps, pv + ((v - pv) * i) / steps, ph + ((h - ph) * i) / steps])
+    }
+    out.push([u, v, h])
+  }
+  return out
+}
+
 export function writeRoute(map: number, dir: string, s: Surfaces): HeightedRoute {
-  const r = heightRoute(map, s, wallIndex(walls(dir, map)))
+  const r = heightRoute(map, s, wallIndex(walls(dir, map, {})))
   writeFileSync(join(dir, `i${map}`, 'route.json'), JSON.stringify(r))
   return r
 }

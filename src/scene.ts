@@ -121,7 +121,7 @@ async function material(paint: (p: Paint) => THREE.Material, look: Look | null, 
 
 interface Built { geometry: THREE.BufferGeometry; draws: Draw[] }
 /** One building file as geometry with a group per kept draw, ceilings left out (Twinmap draws dungeons without them). */
-async function building(file: string): Promise<Built> {
+async function building(file: string, cut: Set<number>): Promise<Built> {
   const b = await inflated(`${DATA}/buildings/${file}.bin`)
   const [h, at] = head<BuildingHead>(b)
   const n = h.vertices
@@ -137,7 +137,7 @@ async function building(file: string): Promise<Built> {
   for (const d of h.draws) {
     if (d.ceiling) continue
     const from = kept.length
-    for (let i = d.start; i < d.start + d.count; i += 3) if (!hidden(d, i)) kept.push(all[i]!, all[i + 1]!, all[i + 2]!)
+    for (let i = d.start; i < d.start + d.count; i += 3) if (!cut.has(i) && !hidden(d, i)) kept.push(all[i]!, all[i + 1]!, all[i + 2]!)
     g.addGroup(from, kept.length - from, draws.length)
     draws.push(d)
   }
@@ -186,10 +186,12 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   const dir = `${DATA}/i${map}`
 
   const list = await json<{ placed: [string, number, number, number, number, number, number][] }>(`${dir}/buildings.json`)
+  // pieces floating over the route (build/floating.ts); older exports have no list
+  const floating = await json<Record<string, number[]>>(`${dir}/floating.json`).catch(() => ({}) as Record<string, number[]>)
   const geoms = new Map<string, Promise<Built>>(), floors: { mesh: THREE.Mesh; liquid: boolean[] }[] = []
   await Promise.all(
     list.placed.map(async ([file, x, y, z, turn, scale, kind]) => {
-      if (!geoms.has(file)) geoms.set(file, building(file))
+      if (!geoms.has(file)) geoms.set(file, building(file, new Set(kind === 2 ? floating[file] : [])))
       const { geometry, draws } = await geoms.get(file)!
       const mats = await Promise.all(draws.map((d) => (d.liquid ? liquid(paint, d.liquid) : material(paint, look, d.textures, d.kind, d.kind !== 'png', d.blend === 1, kind === 2))))
       const m = new THREE.Mesh(geometry, mats)

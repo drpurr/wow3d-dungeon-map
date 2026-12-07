@@ -1,39 +1,57 @@
 // Route segments that walk through a wall: each segment, lifted to chest height, tested against the steep triangles
 // of the dungeon buildings. Door frames and railings count too, so the numbers are an upper bound (a regression
 // measure, not ground truth).
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { RouteLine } from './route'
 import { HIDDEN_TEXTURES } from '../src/hidden'
 
-type V = [number, number, number]
+export type V = [number, number, number]
 /** Yards over the route's height the segment is tested at: over railings and steps, under door lintels. */
 const CHEST = 1.5
 
 export interface Crossing { line: number; point: number; u: number; v: number; h: number; gap: boolean }
 
-/** Steep (wall) triangles of a map's buildings in map yards, as placed (scene.ts building(): ceilings and liquids out). */
-export function walls(dir: string, map: number): V[][] {
-  const placed = JSON.parse(readFileSync(join(dir, `i${map}`, 'buildings.json'), 'utf8')) as { placed: [string, number, number, number, number, number, number][] }
-  const out: V[][] = []
-  for (const [file, x, y, z, turn, scale] of placed.placed) {
+type Draw = { start: number; count: number; ceiling?: boolean; liquid?: number; textures: number[] }
+export interface Placed { file: string; kind: number; n: number; idx: Uint16Array | Uint32Array; draws: Draw[]; at(i: number): V; texture(d: Draw, t: number): number }
+/** The placed buildings of a map, each with its index list and a map-yard position per vertex (scene.ts building()). */
+export function placed(dir: string, map: number): Placed[] {
+  const list = JSON.parse(readFileSync(join(dir, `i${map}`, 'buildings.json'), 'utf8')) as { placed: [string, number, number, number, number, number, number][] }
+  return list.placed.map(([file, x, y, z, turn, scale, kind]) => {
     const raw = inflateSync(readFileSync(join(dir, 'buildings', `${file}.bin`))), buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)
     const n0 = new DataView(buf).getUint32(0, true)
-    const h = JSON.parse(Buffer.from(buf, 4, n0).toString()) as { vertices: number; indices: number; draws: { start: number; count: number; ceiling?: boolean; liquid?: number }[] }
+    const h = JSON.parse(Buffer.from(buf, 4, n0).toString()) as { vertices: number; indices: number; draws: Draw[] }
     const at = 4 + Math.ceil(n0 / 4) * 4, n = h.vertices, pos = new Float32Array(buf, at, n * 3), iAt = at + n * 32 + Math.ceil(n / 4) * 4
-    const idx = n < 65536 ? new Uint16Array(buf, iAt, h.indices) : new Uint32Array(buf, iAt, h.indices)
+    const idx = n < 65536 ? new Uint16Array(buf, iAt, h.indices) : new Uint32Array(buf, iAt, h.indices), layer = new Uint8Array(buf, at + n * 32, n)
     const c = Math.cos(turn), s = Math.sin(turn)
-    const p = (i: number): V => {
-      const px = pos[i * 3]! * scale, py = pos[i * 3 + 1]! * scale, pz = pos[i * 3 + 2]! * scale
-      return [px * c + pz * s + x, py + y, -px * s + pz * c + z]
+    return {
+      file, kind, n, idx, draws: h.draws,
+      at(i) {
+        const px = pos[i * 3]! * scale, py = pos[i * 3 + 1]! * scale, pz = pos[i * 3 + 2]! * scale
+        return [px * c + pz * s + x, py + y, -px * s + pz * c + z]
+      },
+      texture: (d, t) => d.textures[layer[idx[t]!]!] ?? d.textures[0]!,
     }
-    const layer = new Uint8Array(buf, at + n * 32, n)
-    for (const d of h.draws as { start: number; count: number; ceiling?: boolean; liquid?: number; textures: number[] }[]) {
+  })
+}
+
+/** Floating pieces left out of the view (floating.ts), by building file: triangle starts in the index list. */
+export function floatingOf(dir: string, map: number): Record<string, number[]> {
+  const f = join(dir, `i${map}`, 'floating.json')
+  return existsSync(f) ? (JSON.parse(readFileSync(f, 'utf8')) as Record<string, number[]>) : {}
+}
+
+/** Steep (wall) triangles of a map's buildings in map yards, as placed: ceilings, liquids and left-out pieces out. */
+export function walls(dir: string, map: number, skip: Record<string, number[]> = floatingOf(dir, map)): V[][] {
+  const out: V[][] = []
+  for (const b of placed(dir, map)) {
+    const cut = new Set(skip[b.file] ?? [])
+    for (const d of b.draws) {
       if (d.ceiling || d.liquid) continue
       for (let t = d.start; t < d.start + d.count; t += 3) {
-        if (HIDDEN_TEXTURES.has(d.textures[layer[idx[t]!]!] ?? d.textures[0]!)) continue
-        const tri = [p(idx[t]!), p(idx[t + 1]!), p(idx[t + 2]!)]
+        if (cut.has(t) || HIDDEN_TEXTURES.has(b.texture(d, t))) continue
+        const tri = [b.at(b.idx[t]!), b.at(b.idx[t + 1]!), b.at(b.idx[t + 2]!)]
         const nn = cross(sub(tri[1]!, tri[0]!), sub(tri[2]!, tri[0]!)), l = Math.hypot(...nn)
         if (l > 1e-6 && Math.abs(nn[1]) / l < 0.5) out.push(tri)
       }

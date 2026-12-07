@@ -4,7 +4,9 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { join, resolve } from 'node:path'
 import { PIN, twinmap } from './twinmap'
 import { checkAssets } from './assets'
-import { writeRoute } from './route'
+import { routePoints, writeRoute } from './route'
+import { floating } from './floating'
+import type { V } from './walls'
 import { surfaces } from './floors'
 import { loadSpawns } from './spawns'
 
@@ -89,6 +91,10 @@ console.log(`route: ${route.lines.length} lines, ${route.lines.reduce((n, l) => 
 const { spawns, stats } = await loadSpawns(MAP)
 writeFileSync(join(WORK, `i${MAP}`, 'spawns.json'), JSON.stringify(spawns))
 console.log(`spawns: ${stats.rows} rows, ${stats.joined} joined, ${stats.unresolved} unresolved`)
+const walked = routePoints(route), pieces = floating(WORK, MAP, walked, [...walked, ...route.stops.map((x): V => [x.u, x.v, x.h]), ...spawns.map((x): V => [x.u, x.v, x.z])])
+writeFileSync(join(WORK, `i${MAP}`, 'floating.json'), JSON.stringify(Object.fromEntries([...new Set(pieces.map((x) => x.file))].map((f) => [f, pieces.filter((x) => x.file === f).flatMap((x) => x.tris).sort((a, b) => a - b)]))))
+console.log(`floating pieces over the route, left out: ${pieces.length}`)
+for (const x of pieces) console.log(`  ${x.verts} verts, u ${x.lo[0].toFixed(0)}-${x.hi[0].toFixed(0)} v ${x.lo[2].toFixed(0)}-${x.hi[2].toFixed(0)} h ${x.lo[1].toFixed(0)}-${x.hi[1].toFixed(0)}, ${x.under} route points under`)
 const report = checkAssets(WORK, MAP)
 const out = { map: MAP, game: files.version, twinmap: PIN, spawnStats: stats, routeGaps: route.lines.map((l) => l.gaps), failedReads: [...failed].map(([id, why]) => ({ id, why })), absentReads: [...absent], ...report }
 writeFileSync(join(WORK, 'export-report.json'), JSON.stringify(out, null, 1))
@@ -101,5 +107,6 @@ if (report.missing.length) {
 mkdirSync(OUT, { recursive: true })
 for (const path of report.files) cpSync(join(WORK, path), join(OUT, path))
 cpSync(join(WORK, 'export-report.json'), join(OUT, `i${MAP}`, 'export-report.json'))
+cpSync(join(WORK, `i${MAP}`, 'floating.json'), join(OUT, `i${MAP}`, 'floating.json'))
 if (!existsSync(join(OUT, `i${MAP}`, 'buildings.json'))) throw new Error('publish failed')
 console.log(`published ${report.files.length} files to public/data`)
