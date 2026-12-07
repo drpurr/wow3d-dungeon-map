@@ -2,6 +2,26 @@
 
 From docs/postmortem.md (suggested changes 1 and 3).
 
+## Commands
+
+- `MAP=230|36 TWINMAP=.cache/twinmap npm run extract` - export a map into public/data, then `npm run report` to check it
+- `TWINMAP=.cache/twinmap npm test` - also needed by any script importing build/floors or build/route (dirty-checkout error otherwise)
+- `npm run build` - typecheck and bundle; `graphify update .` after code changes
+- `npx tsx <scratch>.mts` - one-off checks; import build modules by absolute path
+- Work on `testing`; "push it" = commit on testing, fast-forward master, `git push origin master`
+
+## Pipeline
+
+floors.ts (heights) -> route.ts (walk, hand fixes for BRD, GATE) -> repath.ts (around walls) -> walls.ts (wall test) -> floating.ts (pieces left out) -> objects.ts (levers, doors) -> src/main.ts (route styles, markers), src/scene.ts (meshes)
+
+## Gotchas
+
+- After an extract, the running `npm run dev` (5174) serves broken data: the user must restart it. For your own checks use `npx vite --port 5181 --strictPort --bypass-lock`
+- Stop it with `pkill -f "[v]ite --port 5181"`: an unbracketed pattern also matches your own shell and kills it (exit 144)
+- Browser screenshots of the map can time out: use `cdp("Page.captureScreenshot", format="jpeg")`, or read tooltips through `js()`
+- Route edits in `heightRoute` use Twinmap's raw point numbers (`routeOf(map)`), not route.json's (re-pathing adds points)
+- classic-db `dbscripts_on_go_*`: the target spawn guid is in `datalong` (`buddy_entry` is 0)
+
 ## 1. A route break, cliff climb or hole: check game objects first
 
 Doors, levers, gates and bridges are game objects. They are not in the export, so where one changes the level,
