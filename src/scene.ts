@@ -7,6 +7,9 @@ const COPY = 15
 /** A prop reaching this many yards over its origin spans floor to cave ceiling (Deadmines' 222-yard cove columns):
  * part of the cave shell, left out like the vault over the bay. */
 const SHELL_TALL = 60
+/** A prop that reaches more than this below its origin and little above it hangs from the ceiling (cages on chains):
+ * clutter over the floor a map is about. */
+const HANGS = 3
 const SIDE = 129
 const BLOCK_YARDS = 1600 / 3
 const STEP = BLOCK_YARDS / (SIDE - 1)
@@ -139,7 +142,7 @@ async function building(file: string): Promise<Built> {
 
 interface PropPiece { points: number; indices: number; texture: number; kind: TexKind; blend: number }
 
-async function propModel(file: number): Promise<{ top: number; parts: [THREE.BufferGeometry, PropPiece][] }> {
+async function propModel(file: number): Promise<{ top: number; hangs: boolean; parts: [THREE.BufferGeometry, PropPiece][] }> {
   const b = await inflated(`${DATA}/buildings/m2/${file}.bin`)
   let [h, at] = head<{ low: number; tall: number; pieces: PropPiece[] }>(b)
   const out: [THREE.BufferGeometry, PropPiece][] = []
@@ -148,6 +151,7 @@ async function propModel(file: number): Promise<{ top: number; parts: [THREE.Buf
     at += p.points * 32
     const idx = new Uint16Array(b, at, p.indices)
     at += Math.ceil((p.indices * 2) / 4) * 4
+    if (p.blend >= 2) continue // glows and flames: blended cards, drawn opaque they are black squares
     const buf = new THREE.InterleavedBuffer(pts, 8)
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.InterleavedBufferAttribute(buf, 3, 0))
@@ -156,7 +160,7 @@ async function propModel(file: number): Promise<{ top: number; parts: [THREE.Buf
     g.setIndex(new THREE.BufferAttribute(idx, 1))
     out.push([g, p])
   }
-  return { top: h.low + h.tall, parts: out }
+  return { top: h.low + h.tall, hangs: h.low < -HANGS && h.low + h.tall < HANGS, parts: out }
 }
 
 export interface Loaded {
@@ -193,7 +197,7 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   )
 
   const blocks = (await json<{ blocks: string[] }>(`${dir}/props.json`)).blocks
-  const models = new Map<number, Promise<{ top: number; parts: [THREE.BufferGeometry, PropPiece][] }>>()
+  const models = new Map<number, ReturnType<typeof propModel>>()
   await Promise.all(
     blocks.map(async (key) => {
       const v = new DataView(await inflated(`${dir}/props/${key}.bin`))
@@ -202,7 +206,11 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
         const file = v.getUint32(at, true), copies = v.getUint32(at + 4, true)
         at += 8
         if (!models.has(file)) models.set(file, propModel(file))
-        const { top, parts } = await models.get(file)!
+        const { top, hangs, parts } = await models.get(file)!
+        if (hangs) {
+          at += copies * COPY * 4
+          continue
+        }
         for (let c = 0; c < copies; c++, at += COPY * 4) {
           const e = Array.from({ length: 12 }, (_, i) => v.getFloat32(at + i * 4, true))
           if (top * Math.hypot(e[3]!, e[4]!, e[5]!) > SHELL_TALL) continue
