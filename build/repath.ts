@@ -1,0 +1,101 @@
+// Re-paths route segments that walk through a wall or over no floor: a grid search over the floor model (floors.ts)
+// that refuses steps through a wall (walls.ts), then the found path cut back to the fewest straight pieces that are
+// still clear. Twinmap draws long straight segments (BRD up to 158 yd) that cut corners through rooms.
+import type { Surfaces } from './floors'
+import type { RouteLine } from './route'
+import { crosses, type WallIndex } from './walls'
+
+/** Grid step and how far from the drawn segment the search may go, in yards. */
+const GRID = 2, CORRIDOR = 20
+/** Walls are tested at chest height over the path, as build/walls.ts crossings(). */
+const CHEST = 1.5
+/** A straight piece needs a floor within this many yards of its height at every yard. */
+const ON_FLOOR = 2
+/** Search size cap per segment, so a hopeless segment cannot stall the extract. */
+const MAX_NODES = 40000
+
+type N = [number, number, number] // u, v, h
+
+export function repath(line: RouteLine, s: Surfaces, walls: WallIndex, climb: (yards: number) => number): number {
+  const blocked = (a: N, b: N): boolean => crosses([a[0], a[2] + CHEST, a[1]], [b[0], b[2] + CHEST, b[1]], walls.around(a[0], a[1], b[0], b[1]))
+  const onFloor = (a: N, b: N): boolean => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])))
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps, h = a[2] + (b[2] - a[2]) * t
+      if (!s.at(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t).some((z) => Math.abs(z - h) <= ON_FLOOR)) return false
+    }
+    return true
+  }
+  const clear = (a: N, b: N): boolean => !blocked(a, b) && onFloor(a, b)
+
+  const search = (p: N, q: N): N[] | null => {
+    const snap = (x: number): number => Math.round(x / GRID) * GRID
+    const du = q[0] - p[0], dv = q[1] - p[1], len2 = du * du + dv * dv
+    const inCorridor = (u: number, v: number): boolean => {
+      const t = len2 ? Math.max(0, Math.min(1, ((u - p[0]) * du + (v - p[1]) * dv) / len2)) : 0
+      return Math.hypot(u - p[0] - du * t, v - p[1] - dv * t) <= CORRIDOR
+    }
+    const nearest = (list: number[], h: number): number | null => list.reduce<number | null>((a, z) => (Math.abs(z - h) <= climb(GRID) && (a === null || Math.abs(z - h) < Math.abs(a - h)) ? z : a), null)
+    const sh = nearest(s.at(snap(p[0]), snap(p[1])), p[2])
+    if (sh === null) return null
+    const key = (n: N): string => `${n[0]},${n[1]},${Math.round(n[2] * 2)}`
+    const start: N = [snap(p[0]), snap(p[1]), sh], parent = new Map<string, N | null>([[key(start), null]]), queue = [start]
+    for (let qi = 0; qi < queue.length && queue.length < MAX_NODES; qi++) {
+      const n = queue[qi]!
+      if (Math.hypot(n[0] - q[0], n[1] - q[1]) <= GRID * 1.5 && Math.abs(n[2] - q[2]) <= climb(GRID)) {
+        const out: N[] = []
+        for (let x: N | null | undefined = n; x; x = parent.get(key(x))) out.push(x)
+        return out.reverse()
+      }
+      for (const [a, b] of [[GRID, 0], [-GRID, 0], [0, GRID], [0, -GRID], [GRID, GRID], [GRID, -GRID], [-GRID, GRID], [-GRID, -GRID]] as const) {
+        const u = n[0] + a, v = n[1] + b
+        if (!inCorridor(u, v)) continue
+        for (const h of s.at(u, v)) {
+          const m: N = [u, v, h]
+          if (Math.abs(h - n[2]) > climb(Math.hypot(a, b)) || parent.has(key(m)) || blocked(n, m)) continue
+          parent.set(key(m), n)
+          queue.push(m)
+        }
+      }
+    }
+    return null
+  }
+
+  // the found path cut to the fewest straight pieces that stay clear, between the segment's own ends
+  const simplify = (p: N, path: N[], q: N): N[] => {
+    const pts = [...path, q], out: N[] = []
+    let cur = p, i = 0
+    while (i < pts.length - 1) {
+      let j = pts.length - 1
+      while (j > i && !clear(cur, pts[j]!)) j--
+      if (j === pts.length - 1) break
+      const next = j > i ? j : i + 1
+      if (next === pts.length - 1) break
+      out.push(pts[next]!)
+      cur = pts[next]!
+      i = next
+    }
+    return out
+  }
+
+  const at: number[] = [line.at[0]!, line.at[1]!], h: number[] = [line.h[0]!], gaps: number[] = line.gaps.includes(0) ? [0] : []
+  let changed = 0
+  for (let k = 1; k < line.h.length; k++) {
+    const p: N = [line.at[k * 2 - 2]!, line.at[k * 2 - 1]!, line.h[k - 1]!], q: N = [line.at[k * 2]!, line.at[k * 2 + 1]!, line.h[k]!]
+    const known = !line.gaps.includes(k - 1) && !line.gaps.includes(k)
+    if (known && !clear(p, q)) {
+      const found = search(p, q)
+      if (found) {
+        for (const [u, v, z] of simplify(p, found, q)) (at.push(u, v), h.push(Math.round(z * 10) / 10))
+        changed++
+      }
+    }
+    if (line.gaps.includes(k)) gaps.push(h.length)
+    at.push(q[0], q[1])
+    h.push(q[2])
+  }
+  line.at = at
+  line.h = h
+  line.gaps = gaps
+  return changed
+}

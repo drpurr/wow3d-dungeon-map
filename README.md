@@ -30,6 +30,8 @@ Platform edges, wall tops and silhouettes get a dark outline (from the depth buf
 Route stretches, stops and mobs hidden behind walls from the current view draw faint (x-ray, from the depth buffer).
 Walls off drops the buildings' steep faces, leaving outlined floors. `npm run report` lists route segments that
 cross a wall at chest height; the gate test fails if solid crossings rise above today's count.
+The extract re-paths route segments that cross a wall or leave the floor: a grid walk over the floors that
+refuses steps through walls (`build/repath.ts`), so the drawn route can bend away from Twinmap's straight lines.
 Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
 and gray route dots indicate missing or unconfirmed floor support.
 

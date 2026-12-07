@@ -118,7 +118,7 @@ test.skipIf(process.env.MAP !== '230' && !existsSync(brdPath))('Blackrock Depths
 })
 
 // Today's counts of solid (non-gap) route segments through a wall, per map: fixes may lower them, nothing may raise them.
-const WALL_BASELINE: Record<number, number> = { 36: 8, 230: 20 }
+const WALL_BASELINE: Record<number, number> = { 36: 4, 230: 2 }
 describe('route segments through walls stay at or under the baseline', () => {
   test.each(Object.keys(WALL_BASELINE).map(Number))('map %i', (map) => {
     const file = join(DATA, `i${map}`, 'route.json')

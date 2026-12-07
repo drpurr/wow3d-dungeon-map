@@ -5,6 +5,8 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { twinmap } from './twinmap'
 import type { Surfaces } from './floors'
+import { repath } from './repath'
+import { wallIndex, walls, type WallIndex } from './walls'
 
 export interface Route {
   key: string
@@ -182,7 +184,9 @@ function checkSegments(line: RouteLine, s: Surfaces): void {
   line.breaks = breaks
 }
 
-function shadowforgeRun(r: Route, s: Surfaces, start: number, stops: RouteStop[]): NonNullable<HeightedRoute['keyRun']> {
+const climb = (yards: number): number => CLIMB_STEP + CLIMB_PER_YARD * yards
+
+function shadowforgeRun(r: Route, s: Surfaces, start: number, stops: RouteStop[], walls?: WallIndex): NonNullable<HeightedRoute['keyRun']> {
   const portion = (line: number, first: number, last: number): number[] => r.lines[line]!.at.slice(first * 2, (last + 1) * 2)
   const reverse = (at: number[]): number[] => Array.from({ length: at.length / 2 }, (_, i) => at.slice(at.length - 2 * i - 2, at.length - 2 * i)).flat()
   // Ring of Law west exit and ramp -> Domicile -> Shadowforge City -> Hall of Crafting.
@@ -202,6 +206,7 @@ function shadowforgeRun(r: Route, s: Surfaces, start: number, stops: RouteStop[]
   const monument = { role: 'objective', name: 'Monument of Franclorn Forgewright', u: 17306, v: 16542, h: -43.1, from: 'surface' } as const
   const line = (at: number[], h: number): RouteLine => {
     const result = { side: false, at, ...walkLine(at, h, s) }
+    if (walls) repath(result, s, walls, climb)
     checkSegments(result, s)
     return result
   }
@@ -224,7 +229,7 @@ function shadowforgeRun(r: Route, s: Surfaces, start: number, stops: RouteStop[]
   }
 }
 
-export function heightRoute(map: number, s: Surfaces): HeightedRoute {
+export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): HeightedRoute {
   const r = routeOf(map), pins = PIN_HEIGHTS[map] ?? {}
   const entrance = map === 230 ? pins['Blackrock Depths'] : Object.entries(pins).find(([k]) => !r.stops.some((st) => st[1] === k) && /^The /.test(k))?.[1]
   if (entrance === undefined) throw new Error(`no entrance height in Twinmap's PIN_HEIGHTS for map ${map}`)
@@ -281,6 +286,7 @@ export function heightRoute(map: number, s: Surfaces): HeightedRoute {
     const endAt = stop ? s.at(eu, ev) : [], end = stop && endAt.length ? endAt.reduce((a, b) => (Math.abs(b - pins[stop[1]]!) < Math.abs(a - pins[stop[1]]!) ? b : a)) : undefined
     lines.push({ side: true, at: l.at, ...walkLine(l.at, from, s, end, anchorsOf(l.at)) })
   }
+  if (walls) for (const line of lines) repath(line, s, walls, climb)
   // a stop with no surface takes the route's height nearest it
   for (const st of stops.filter((x) => Number.isNaN(x.h))) {
     let best = Infinity
@@ -291,13 +297,13 @@ export function heightRoute(map: number, s: Surfaces): HeightedRoute {
     }
   }
   const top = Math.max(...lines.flatMap((l) => l.h), ...stops.map((x) => x.h))
-  const keyRun = map === 230 ? shadowforgeRun(r, s, entrance, stops) : undefined
+  const keyRun = map === 230 ? shadowforgeRun(r, s, entrance, stops, walls) : undefined
   if (map === 230) lines.forEach((line) => checkSegments(line, s))
   return { key: r.key, map, ...(r.rough ? { rough: true } : {}), source: 'Forever Dungeon Routes via twinmap shared/dungeon-routes.ts', lines, stops, top, keyRun }
 }
 
 export function writeRoute(map: number, dir: string, s: Surfaces): HeightedRoute {
-  const r = heightRoute(map, s)
+  const r = heightRoute(map, s, wallIndex(walls(dir, map)))
   writeFileSync(join(dir, `i${map}`, 'route.json'), JSON.stringify(r))
   return r
 }

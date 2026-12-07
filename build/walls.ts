@@ -73,3 +73,29 @@ export function crossings(lines: RouteLine[], tris: V[][]): Crossing[] {
   })
   return out
 }
+
+/** Wall triangles bucketed by BUCKET-yard squares of the map, so a short segment only tests the walls near it. */
+const BUCKET = 8
+export interface WallIndex { around(u0: number, v0: number, u1: number, v1: number): V[][] }
+export function wallIndex(tris: V[][]): WallIndex {
+  const cells = new Map<number, V[][]>()
+  const cell = (x: number): number => Math.floor(x / BUCKET)
+  const key = (a: number, b: number): number => a * 100000 + b
+  for (const t of tris) {
+    const u0 = cell(Math.min(t[0]![0], t[1]![0], t[2]![0])), u1 = cell(Math.max(t[0]![0], t[1]![0], t[2]![0]))
+    const v0 = cell(Math.min(t[0]![2], t[1]![2], t[2]![2])), v1 = cell(Math.max(t[0]![2], t[1]![2], t[2]![2]))
+    for (let a = u0; a <= u1; a++) for (let b = v0; b <= v1; b++) {
+      const list = cells.get(key(a, b))
+      if (list) list.push(t)
+      else cells.set(key(a, b), [t])
+    }
+  }
+  return {
+    around(u0, v0, u1, v1) {
+      const out = new Set<V[]>()
+      for (let a = cell(Math.min(u0, u1)); a <= cell(Math.max(u0, u1)); a++)
+        for (let b = cell(Math.min(v0, v1)); b <= cell(Math.max(v0, v1)); b++) for (const t of cells.get(key(a, b)) ?? []) out.add(t)
+      return [...out]
+    },
+  }
+}
