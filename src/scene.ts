@@ -11,6 +11,8 @@ const SHELL_TALL = 60
 /** A prop that reaches more than this below its origin and little above it hangs from the ceiling (cages on chains):
  * clutter over the floor a map is about. */
 const HANGS = 3
+/** A prop shorter than this, as placed, is floor clutter (barrels, crates, bottles, ore) that hides the route. */
+const CLUTTER = 2.5
 const SIDE = 129
 const BLOCK_YARDS = 1600 / 3
 const STEP = BLOCK_YARDS / (SIDE - 1)
@@ -145,7 +147,7 @@ async function building(file: string): Promise<Built> {
 
 interface PropPiece { points: number; indices: number; texture: number; kind: TexKind; blend: number }
 
-async function propModel(file: number): Promise<{ top: number; hangs: boolean; parts: [THREE.BufferGeometry, PropPiece][] }> {
+async function propModel(file: number): Promise<{ top: number; tall: number; skip: boolean; parts: [THREE.BufferGeometry, PropPiece][] }> {
   const b = await inflated(`${DATA}/buildings/m2/${file}.bin`)
   let [h, at] = head<{ low: number; tall: number; pieces: PropPiece[] }>(b)
   const out: [THREE.BufferGeometry, PropPiece][] = []
@@ -163,7 +165,8 @@ async function propModel(file: number): Promise<{ top: number; hangs: boolean; p
     g.setIndex(new THREE.BufferAttribute(idx, 1))
     out.push([g, p])
   }
-  return { top: h.low + h.tall, hangs: h.low < -HANGS && h.low + h.tall < HANGS, parts: out }
+  const hangs = h.low < -HANGS && h.low + h.tall < HANGS
+  return { top: h.low + h.tall, tall: h.tall, skip: hangs || h.pieces.some((p) => HIDDEN_TEXTURES.has(p.texture)), parts: out }
 }
 
 export interface Loaded {
@@ -209,14 +212,15 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
         const file = v.getUint32(at, true), copies = v.getUint32(at + 4, true)
         at += 8
         if (!models.has(file)) models.set(file, propModel(file))
-        const { top, hangs, parts } = await models.get(file)!
-        if (hangs) {
+        const { top, tall, skip, parts } = await models.get(file)!
+        if (skip) {
           at += copies * COPY * 4
           continue
         }
         for (let c = 0; c < copies; c++, at += COPY * 4) {
           const e = Array.from({ length: 12 }, (_, i) => v.getFloat32(at + i * 4, true))
-          if (top * Math.hypot(e[3]!, e[4]!, e[5]!) > SHELL_TALL) continue
+          const scale = Math.hypot(e[3]!, e[4]!, e[5]!)
+          if (top * scale > SHELL_TALL || tall * scale < CLUTTER) continue
           const m4 = new THREE.Matrix4().set(e[0]!, e[3]!, e[6]!, e[9]!, e[1]!, e[4]!, e[7]!, e[10]!, e[2]!, e[5]!, e[8]!, e[11]!, 0, 0, 0, 1)
           for (const [g, p] of parts) {
             const mesh = new THREE.Mesh(g, await material(paint, look, [p.texture], p.kind, false, p.blend === 1, false))
