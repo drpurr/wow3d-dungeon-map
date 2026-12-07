@@ -1,6 +1,7 @@
 // Loads a dungeon exported by build/extract.ts (Twinmap's file formats) into three.js.
 // Axes (README "Coordinates"): three x = u (east), y = height, z = v (south), all in yards.
 import * as THREE from 'three'
+import { HIDDEN_TEXTURES } from './hidden'
 
 export const DATA = './data'
 const COPY = 15
@@ -130,11 +131,13 @@ async function building(file: string): Promise<Built> {
   const iAt = at + n * 32 + Math.ceil(n / 4) * 4
   const all = n < 65536 ? new Uint16Array(b, iAt, h.indices) : new Uint32Array(b, iAt, h.indices)
   const kept: number[] = [], draws: Draw[] = []
+  const layer = new Uint8Array(b, at + n * 32, n), hidden = (d: Draw, i: number): boolean => HIDDEN_TEXTURES.has(d.textures[layer[all[i]!]!] ?? d.textures[0]!)
   for (const d of h.draws) {
     if (d.ceiling) continue
-    g.addGroup(kept.length, d.count, draws.length)
+    const from = kept.length
+    for (let i = d.start; i < d.start + d.count; i += 3) if (!hidden(d, i)) kept.push(all[i]!, all[i + 1]!, all[i + 2]!)
+    g.addGroup(from, kept.length - from, draws.length)
     draws.push(d)
-    for (let i = d.start; i < d.start + d.count; i++) kept.push(all[i]!)
   }
   g.setIndex(kept)
   return { geometry: g, draws }

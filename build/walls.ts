@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import type { RouteLine } from './route'
+import { HIDDEN_TEXTURES } from '../src/hidden'
 
 type V = [number, number, number]
 /** Yards over the route's height the segment is tested at: over railings and steps, under door lintels. */
@@ -27,9 +28,11 @@ export function walls(dir: string, map: number): V[][] {
       const px = pos[i * 3]! * scale, py = pos[i * 3 + 1]! * scale, pz = pos[i * 3 + 2]! * scale
       return [px * c + pz * s + x, py + y, -px * s + pz * c + z]
     }
-    for (const d of h.draws) {
+    const layer = new Uint8Array(buf, at + n * 32, n)
+    for (const d of h.draws as { start: number; count: number; ceiling?: boolean; liquid?: number; textures: number[] }[]) {
       if (d.ceiling || d.liquid) continue
       for (let t = d.start; t < d.start + d.count; t += 3) {
+        if (HIDDEN_TEXTURES.has(d.textures[layer[idx[t]!]!] ?? d.textures[0]!)) continue
         const tri = [p(idx[t]!), p(idx[t + 1]!), p(idx[t + 2]!)]
         const nn = cross(sub(tri[1]!, tri[0]!), sub(tri[2]!, tri[0]!)), l = Math.hypot(...nn)
         if (l > 1e-6 && Math.abs(nn[1]) / l < 0.5) out.push(tri)
