@@ -9,6 +9,7 @@ import { floating } from './floating'
 import type { V } from './walls'
 import { surfaces } from './floors'
 import { loadSpawns } from './spawns'
+import { loadObjects } from './objects'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const MAP = Number(process.env.MAP ?? 36)
@@ -91,6 +92,9 @@ console.log(`route: ${route.lines.length} lines, ${route.lines.reduce((n, l) => 
 const { spawns, stats } = await loadSpawns(MAP)
 writeFileSync(join(WORK, `i${MAP}`, 'spawns.json'), JSON.stringify(spawns))
 console.log(`spawns: ${stats.rows} rows, ${stats.joined} joined, ${stats.unresolved} unresolved`)
+const objects = await loadObjects(MAP)
+writeFileSync(join(WORK, `i${MAP}`, 'objects.json'), JSON.stringify(objects))
+console.log(`objects to use: ${objects.length} (${objects.map((o) => o.name).join(', ') || 'none'})`)
 const walked = routePoints(route), pieces = floating(WORK, MAP, walked, [...walked, ...route.stops.map((x): V => [x.u, x.v, x.h]), ...spawns.map((x): V => [x.u, x.v, x.z])])
 writeFileSync(join(WORK, `i${MAP}`, 'floating.json'), JSON.stringify(Object.fromEntries([...new Set(pieces.map((x) => x.file))].map((f) => [f, pieces.filter((x) => x.file === f).flatMap((x) => x.tris).sort((a, b) => a - b)]))))
 console.log(`floating pieces over the route, left out: ${pieces.length}`)
@@ -108,5 +112,6 @@ mkdirSync(OUT, { recursive: true })
 for (const path of report.files) cpSync(join(WORK, path), join(OUT, path))
 cpSync(join(WORK, 'export-report.json'), join(OUT, `i${MAP}`, 'export-report.json'))
 cpSync(join(WORK, `i${MAP}`, 'floating.json'), join(OUT, `i${MAP}`, 'floating.json'))
+cpSync(join(WORK, `i${MAP}`, 'objects.json'), join(OUT, `i${MAP}`, 'objects.json'))
 if (!existsSync(join(OUT, `i${MAP}`, 'buildings.json'))) throw new Error('publish failed')
 console.log(`published ${report.files.length} files to public/data`)

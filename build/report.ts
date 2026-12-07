@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { surfaces } from './floors'
 import { crossings, walls } from './walls'
 import { loadSpawns, type Spawn } from './spawns'
+import { loadObjects } from './objects'
 import type { HeightedRoute, RouteLine } from './route'
 import { matchesEncounter } from '../src/encounters'
 
@@ -38,6 +39,20 @@ for (const x of off) {
 
 console.log('\nroute points with no surface in climb reach (height interpolated):')
 route.lines.forEach((l, i) => l.gaps.length && console.log(`  line ${i}${l.side ? ' (side)' : ''}: points ${l.gaps.join(', ')}`))
+
+// a break near a door something toggles, or near the thing used: the level may change in game (BRD's Giant Doors
+// close into a bridge; the old cliff break there was 75 yd from the lock)
+const NEAR_DOOR = 80, doors = (await loadObjects(MAP)).flatMap((o) => [
+  ...o.toggles.map((d) => ({ ...d, note: `${d.action === 'open' ? 'opened' : 'closed'} by ${o.name}${d.startOpen ? ', starts open' : ''}` })),
+  { ...o, note: `used to ${[...new Set(o.toggles.map((d) => `${d.action} ${d.name}`))].join(', ')}` },
+])
+console.log(`\nroute breaks within ${NEAR_DOOR} yd of a door something opens or closes, or of the thing used (CLAUDE.md procedure 1):`)
+route.lines.forEach((l, i) => {
+  for (const k of l.breaks ?? []) {
+    const near = doors.filter((d) => [k - 1, k].some((j) => j >= 0 && Math.hypot(l.at[j * 2]! - d.u, l.at[j * 2 + 1]! - d.v) <= NEAR_DOOR))
+    for (const d of near) console.log(`  line ${i} point ${k}: ${d.name} (${d.note}) at ${d.u.toFixed(0)}, ${d.v.toFixed(0)}, ${d.h.toFixed(0)}`)
+  }
+})
 
 const tris = walls(DATA, MAP)
 console.log('\nroute segments crossing a wall at chest height (gap: height interpolated; door frames count too):')

@@ -7,6 +7,7 @@ import { surfaces, type Surfaces } from './floors'
 import { crossings, walls } from './walls'
 import type { Spawn } from './spawns'
 import type { HeightedRoute } from './route'
+import type { Usable } from './objects'
 import { matchesEncounter } from '../src/encounters'
 
 const DATA = resolve(import.meta.dirname, '..', 'public', 'data'), MAP = 36
@@ -127,4 +128,20 @@ describe('route segments through walls stay at or under the baseline', () => {
     const lines = [...r.lines, ...(r.keyRun ? [...r.keyRun.lines, r.keyRun.prison, ...(r.keyRun.bael ? [r.keyRun.bael] : [])] : [])]
     expect(crossings(lines, walls(DATA, map)).filter((c) => !c.gap).length).toBeLessThanOrEqual(WALL_BASELINE[map]!)
   }, 60000)
+})
+
+// Objects to use, from the classic-db door scripts (objects.ts): the ones the routes depend on must be found.
+describe('objects to use', () => {
+  const load = (map: number): Usable[] | null => {
+    const file = join(DATA, `i${map}`, 'objects.json')
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Usable[]) : null
+  }
+  test('BRD: the Shadowforge Lock closes the Giant Doors', () => {
+    const lock = load(230)?.find((o) => o.name === 'The Shadowforge Lock')
+    if (load(230)) expect(lock?.toggles).toContainEqual(expect.objectContaining({ name: 'Giant Doors', action: 'close', startOpen: true }))
+  })
+  test('Deadmines: four door levers', () => {
+    const list = load(36)
+    if (list) expect(list.filter((o) => o.name === 'Door Lever')).toHaveLength(4)
+  })
 })

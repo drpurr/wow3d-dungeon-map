@@ -117,6 +117,8 @@ i36/props.json, props/    prop copies by block
 i36/heights/, levels/, ground/, ground.json   the ground
 i36/route.json            route: lines (main / side, u v pairs, a height per point, gap indices), stops, top
 i36/spawns.json           classic-db spawns (see below)
+i36/objects.json          classic-db objects to use: levers, locks, and the doors each opens or closes (build/objects.ts)
+i36/floating.json         building pieces floating over the route, left out (build/floating.ts)
 i230/                     same per-dungeon layout for Blackrock Depths, with no outdoor ground blocks
 ```
 

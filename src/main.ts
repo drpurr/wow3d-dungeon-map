@@ -5,12 +5,12 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { DATA, loadDungeon, squareKey, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
 import type { HeightedRoute, RouteLine } from '../build/route'
+import type { Usable } from '../build/objects'
 
 const MAP = new URLSearchParams(location.search).get('map') === '230' ? 230 : 36
 const C = { mantle: '#181825', crust: '#11111b', text: '#cdd6f4', sub0: '#a6adc8', o2: '#9399b2', lav: '#b4befe', sapph: '#74c7ec', yellow: '#f9e2af', peach: '#fab387', red: '#f38ba8', mauve: '#cba6f7', flamingo: '#f2cdcd' }
-const MARKS: Record<number, { name: string; u: number; v: number; h: number; line1: string; line2: string }[]> = {
-  230: [{ name: 'The Shadowforge Lock', u: 17116, v: 16451, h: -60.1, line1: 'Interact to close the Giant Doors', line2: 'The closed doors bridge the road to General Angerforge' }],
-}
+/** Extra hover notes for objects to use (objects.json), by object name. */
+const USE_NOTES: Record<string, string> = { 'The Shadowforge Lock': 'The closed doors bridge the road to General Angerforge' }
 const ROLE: Record<string, { color: string; label: string }> = { boss: { color: C.red, label: 'Boss' }, rare: { color: C.sapph, label: 'Rare' }, optional: { color: C.peach, label: 'Optional' }, objective: { color: C.yellow, label: 'Quest objective' } }
 const FONT = 'Inter, system-ui, sans-serif'
 const TILT = (30 * Math.PI) / 180
@@ -169,13 +169,15 @@ function paint(p: Paint): THREE.Material {
   })
 }
 
-const [d, route, allSpawns] = await Promise.all([loadDungeon(MAP, paint, { dxt: renderer.extensions.has('WEBGL_compressed_texture_s3tc') }), json<HeightedRoute>(`${DATA}/i${MAP}/route.json`), json<Spawn[]>(`${DATA}/i${MAP}/spawns.json`)]).catch((error: unknown) => {
+const [d, route, allSpawns, usables] = await Promise.all([loadDungeon(MAP, paint, { dxt: renderer.extensions.has('WEBGL_compressed_texture_s3tc') }), json<HeightedRoute>(`${DATA}/i${MAP}/route.json`), json<Spawn[]>(`${DATA}/i${MAP}/spawns.json`), json<Usable[]>(`${DATA}/i${MAP}/objects.json`).catch(() => [] as Usable[])]).catch((error: unknown) => {
   status.textContent = `${title} could not load. Check the local map export or select another dungeon.`
   throw error
 })
 scene.add(d.group)
 status.remove()
 const spawns = allSpawns.filter((s) => !s.hidden)
+// invisible helper objects a script also toggles (collision stand-ins) are left out of the note
+const marks = usables.map((o) => ({ ...o, line1: `Interact: ${[...new Set(o.toggles.filter((t) => !/collision|dummy/i.test(t.name)).map((t) => `${t.action}s ${t.name}`))].join(', ')}`, line2: USE_NOTES[o.name] ?? 'Classic reference (DB script)' }))
 // shortcut: same box as LYCEUM_CUT, whose rock is discarded on screen, so it hides nothing
 const lyceum = (u: number, v: number, h: number): boolean => MAP === 230 && h > -76 && u > 17460 && u < 17620 && v > 15655 && v < 15770
 const routeLines = [...route.lines, ...(route.keyRun ? [...route.keyRun.lines, route.keyRun.prison, ...(route.keyRun.bael ? [route.keyRun.bael] : [])] : [])]
@@ -670,7 +672,7 @@ function draw(): void {
       hits.push({ x, y, r: 13, pri: 3, id: s.name, tip: { title: s.name, color: col, line1: s.role === 'objective' ? 'Turn in Ironfel for the Shadowforge Key' : `${ROLE[s.role]?.label ?? s.role} · Lv ${s.lvl}`, line2: [state.showRoute && number ? `Stop ${number}` : '', note].filter(Boolean).join(' · ') } })
   }
   // things to use on the way (Classic DB game object positions)
-  for (const m of state.showRoute ? (MARKS[MAP] ?? []) : []) {
+  for (const m of state.showRoute ? marks : []) {
     if (!onDeck(m.h)) continue
     const [x, y] = proj(m.u, m.h + 0.6, m.v)
     ctx.globalAlpha = fo(m.name)
