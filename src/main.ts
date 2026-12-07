@@ -175,9 +175,32 @@ status.remove()
 const spawns = allSpawns.filter((s) => !s.hidden)
 // shortcut: same box as LYCEUM_CUT, whose rock is discarded on screen, so it hides nothing
 const lyceum = (u: number, v: number, h: number): boolean => MAP === 230 && h > -76 && u > 17460 && u < 17620 && v > 15655 && v < 15770
+const routeLines = [...route.lines, ...(route.keyRun ? [...route.keyRun.lines, route.keyRun.prison, ...(route.keyRun.bael ? [route.keyRun.bael] : [])] : [])]
+// Styles are set per segment from its two ends, so a long segment passing under a gate or another path stayed solid:
+// split every line into pieces of at most PIECE yards, heights on the nearest floor within reach of the straight slope.
+const PIECE = 2
+for (const l of routeLines) {
+  const at: number[] = [l.at[0]!, l.at[1]!], h: number[] = [l.h[0]!], gaps = new Set<number>(), lava: number[] = [], breaks: number[] = []
+  if (l.gaps.includes(0)) gaps.add(0)
+  for (let k = 1; k < l.h.length; k++) {
+    const pu = l.at[k * 2 - 2]!, pv = l.at[k * 2 - 1]!, ph = l.h[k - 1]!, u = l.at[k * 2]!, v = l.at[k * 2 + 1]!, n = Math.max(1, Math.ceil(Math.hypot(u - pu, v - pv) / PIECE))
+    const gap = l.gaps.includes(k) || l.gaps.includes(k - 1)
+    for (let i = 1; i <= n; i++) {
+      const t = i / n, x = pu + (u - pu) * t, y = pv + (v - pv) * t, z = ph + (l.h[k]! - ph) * t
+      const floor = i < n ? (d.surfaces.get(squareKey(x, y)) ?? []).filter((s) => Math.abs(s - z) <= 2).sort((a, b) => Math.abs(a - z) - Math.abs(b - z))[0] : undefined
+      at.push(x, y)
+      h.push(i < n ? (floor ?? z) : l.h[k]!)
+      const j = h.length - 1
+      if ((i < n && gap) || (i === n && l.gaps.includes(k))) gaps.add(j)
+      if (l.lava?.includes(k)) lava.push(j)
+      if (l.breaks?.includes(k)) breaks.push(j)
+    }
+  }
+  Object.assign(l, { at, h, gaps: [...gaps], lava, breaks })
+}
 /** The lowest dungeon surface at least 4 yd over each route point (Infinity for open sky): the path runs under it. */
 const cover = new Map<RouteLine, number[]>()
-for (const l of [...route.lines, ...(route.keyRun ? [...route.keyRun.lines, route.keyRun.prison, ...(route.keyRun.bael ? [route.keyRun.bael] : [])] : [])])
+for (const l of routeLines)
   cover.set(l, l.h.map((h, i) => {
     const u = l.at[i * 2]!, v = l.at[i * 2 + 1]!
     return Math.min(Infinity, ...(d.surfaces.get(squareKey(u, v)) ?? []).filter((s) => s > h + 4 && !lyceum(u, v, s)))
