@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dungeon route map</title>
+<style>
+  :root {
+    --bg: #1e1e2e; --mantle: #181825; --crust: #11111b; --text: #cdd6f4; --sub0: #a6adc8; --sub1: #bac2de; --o2: #9399b2;
+    --accent: #cba6f7; --n800: #45475a; --n100: #cdd6f4;
+    --divider: color-mix(in srgb, #cdd6f4 14%, transparent);
+    --radius-md: 8px; --shadow-md: 0 0 0 1px #585b70, 0 6px 18px rgba(0,0,0,0.55);
+    --panel: color-mix(in srgb, #1e1e2e 90%, transparent);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.55 Inter, system-ui, sans-serif; }
+  #wrap { position: relative; height: 100vh; min-height: 560px; overflow: hidden; background: radial-gradient(circle at 45% 40%, #1e1e2e, #11111b 75%); }
+  #wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #ui { touch-action: none; cursor: grab; }
+  .panel { position: absolute; display: flex; flex-direction: column; border-radius: var(--radius-md); border: 1px solid var(--divider); background: var(--panel); backdrop-filter: blur(6px); }
+  #controls { right: 12px; bottom: 34px; gap: 12px; padding: 12px 14px; box-shadow: var(--shadow-md); }
+  #controls h1 { margin: 0; font-size: 16px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.12; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+  .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .tag { display: inline-flex; align-items: center; font-size: 11px; letter-spacing: 0.02em; padding: 3px 10px; border-radius: 6px; background: var(--n800); color: var(--n100); }
+  select { width: 100%; min-height: 36px; padding: 5px 28px 5px 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--mantle); border: 1px solid var(--divider); border-radius: var(--radius-md); }
+  select:hover { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+  #dungeon { min-height: 44px; }
+  #controls [hidden], #legend [hidden] { display: none !important; }
+  #controls > label, #route-controls label { display: grid; gap: 6px; font-size: 13px; }
+  #route-controls { display: grid; gap: 8px; max-width: 220px; }
+  #route-note { margin: 0; color: var(--sub0); font-size: 12px; }
+  :focus { outline: none; } :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #reset { position: absolute; top: 12px; right: 12px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-weight: 500; font-size: 13px; line-height: 1.2; color: var(--text); padding: 6px 12px; border-radius: var(--radius-md); border: 1px solid var(--divider); background: var(--panel); backdrop-filter: blur(6px); box-shadow: var(--shadow-md); }
+  #reset:hover { background: color-mix(in srgb, var(--text) 7%, var(--bg)); }
+  #legend { left: 12px; bottom: 12px; max-width: 250px; gap: 10px; padding: 12px 14px; font-size: 12px; pointer-events: none; }
+  #legend .grid { display: grid; align-items: center; }
+  #legend p { margin: 0; color: var(--sub0); line-height: 1.45; text-wrap: pretty; }
+  #hint { position: absolute; right: 12px; bottom: 12px; font-size: 11px; color: var(--o2); pointer-events: none; }
+  #tip { position: absolute; width: 220px; display: none; flex-direction: column; gap: 4px; padding: 9px 11px; border-radius: var(--radius-md); border: 1px solid var(--divider); background: var(--crust); box-shadow: var(--shadow-md); font-size: 12px; pointer-events: none; }
+  #tip .t { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; }
+  #tip .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  #status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--sub0); font-size: 13px; }
+  @media (max-width: 520px) {
+    #legend, #hint { display: none; }
+    #wrap { height: 70dvh; min-height: 300px; overflow: visible; }
+    #controls { top: calc(100% + 8px); bottom: auto; left: 12px; }
+    #route-controls { max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="status" role="status">Loading dungeon…</div>
+  <canvas id="ui"></canvas>
+
+  <div id="controls" class="panel">
+    <div style="display:flex;flex-direction:column;gap:2px">
+      <h1 id="dungeon-name">Dungeon route map</h1>
+      <select id="dungeon" aria-label="Dungeon">
+        <option value="36">The Deadmines</option>
+        <option value="230">Blackrock Depths</option>
+      </select>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <label class="check"><input type="checkbox" id="showRoute" checked><span>Show route</span></label>
+      <label class="check"><input type="checkbox" id="showTrash" checked><span>Show mobs</span></label>
+    </div>
+    <label id="floor-control" style="display:flex;flex-direction:column;gap:6px;font-size:13px">
+      <span style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span>Floor</span><span class="tag" title="Floor split is provisional: areas by map position, not real floor layers">Provisional</span></span>
+      <select id="floor">
+        <option value="all">All floors</option>
+        <option value="mine">Upper mine</option>
+        <option value="works">Goblin works</option>
+        <option value="cove">Ironclad Cove</option>
+      </select>
+    </label>
+    <div id="route-controls" hidden>
+      <label>Route
+        <select id="route-choice">
+          <option value="full">Full clear</option>
+          <option value="outbound">Shadowforge · Collect Ironfel</option>
+          <option value="inbound">Shadowforge · Return to shrine</option>
+          <option value="bael" hidden>Shadowforge · Bael’Gar</option>
+          <option value="prison">Prison Cell Key</option>
+        </select>
+      </label>
+      <p id="route-note" hidden></p>
+      <label>Elevation
+        <select id="elevation">
+          <option value="all">All elevations</option>
+          <option value="upper">Upper route only</option>
+          <option value="lower">Lower route and cutaway</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <button id="reset">
+    <svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"/></svg>
+    <span>Reset view</span>
+  </button>
+
+  <div id="legend" class="panel">
+    <div class="grid" style="grid-template-columns:18px 1fr 18px 1fr;gap:7px 8px">
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="10" fill="#181825" stroke="#f38ba8" stroke-width="1.5"/><path d="M-5 3.5 L-5 -2.5 L-2.5 0 L0 -4.5 L2.5 0 L5 -2.5 L5 3.5Z" fill="#f38ba8"/></svg><span>Boss</span>
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="10" fill="#181825" stroke="#74c7ec" stroke-width="1.5"/><path d="M0 -5.5 L1.5 -1.5 L5.5 0 L1.5 1.5 L0 5.5 L-1.5 1.5 L-5.5 0 L-1.5 -1.5Z" fill="#74c7ec"/></svg><span>Rare</span>
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="10" fill="#181825" stroke="#fab387" stroke-width="1.5"/><path d="M0 -4.5 L4.5 0 L0 4.5 L-4.5 0Z" fill="none" stroke="#fab387" stroke-width="1.6"/></svg><span>Optional</span>
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="8" fill="#cba6f7"/><text y="3.5" text-anchor="middle" font-size="10" font-weight="600" fill="#11111b" font-family="Inter, sans-serif">1</text></svg><span>Stop number</span>
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="4" fill="#f9e2af" stroke="#11111b" stroke-width="1.5"/></svg><span>Elite trash</span>
+      <svg width="18" height="18" viewBox="-12 -12 24 24"><circle r="2.5" opacity="0.45" fill="#9399b2" stroke="#11111b" stroke-width="1.5"/></svg><span>Normal trash</span>
+    </div>
+    <div class="grid" style="grid-template-columns:26px 1fr;gap:6px 8px">
+      <svg width="26" height="8" viewBox="0 0 26 8"><line x1="1" y1="4" x2="25" y2="4" stroke="#cba6f7" stroke-width="3.5" stroke-linecap="round"/></svg><span>Main path</span>
+      <svg id="lower-swatch" width="26" height="8" viewBox="0 0 26 8" hidden><line x1="1" y1="4" x2="25" y2="4" stroke="#74c7ec" stroke-width="3.5" stroke-linecap="round"/></svg><span id="lower-legend" hidden>Main path below −47 yd</span>
+      <svg width="26" height="8" viewBox="0 0 26 8"><line x1="1" y1="4" x2="25" y2="4" stroke="#b4befe" stroke-opacity="0.7" stroke-width="2" stroke-dasharray="6 4"/></svg><span>Side way</span>
+      <svg width="26" height="8" viewBox="0 0 26 8"><line x1="2" y1="4" x2="25" y2="4" stroke="#9399b2" stroke-width="2" stroke-dasharray="0.5 5" stroke-linecap="round"/></svg><span>Gap &#8212; height unknown</span>
+      <svg id="lava-swatch" width="26" height="8" viewBox="0 0 26 8" hidden><line x1="2" y1="4" x2="25" y2="4" stroke="#fab387" stroke-width="2" stroke-dasharray="2 5"/></svg><span id="lava-legend" hidden>Lava crossing</span>
+      <svg width="26" height="14" viewBox="0 0 26 14"><rect x="9" y="3" width="8" height="8" fill="none" stroke="#f2cdcd" stroke-width="1.5"/><circle cx="13" cy="7" r="1.3" fill="#f2cdcd"/></svg><span>Spawn point</span>
+    </div>
+    <p>Numbered mob dots give the size of a linked Classic pack. Dashed lines link reference spawns to their encounter stops.</p>
+  </div>
+
+  <div id="hint">Drag to pan &#183; Scroll to zoom &#183; Right-drag to tilt</div>
+  <div id="tip"><div class="t"><span class="dot"></span><span class="title"></span></div><span class="l1" style="color:var(--sub1)"></span><span class="l2" style="color:var(--o2)"></span></div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
