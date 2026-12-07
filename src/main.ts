@@ -205,6 +205,33 @@ for (const l of routeLines)
     const u = l.at[i * 2]!, v = l.at[i * 2 + 1]!
     return Math.min(Infinity, ...(d.surfaces.get(squareKey(u, v)) ?? []).filter((s) => s > h + 4 && !lyceum(u, v, s)))
   }))
+/**
+ * Where a route crosses itself on one level, the earlier pass gives way: its segments within CROSS_SPAN pieces of the
+ * crossing draw like a path under a floor, the later pass solid over it. Groups are the routes the picker shows.
+ */
+const CROSS_SPAN = 3
+const crossing = new Map<RouteLine, Set<number>>()
+for (const group of [route.lines.filter((l) => !l.side), ...(route.keyRun ? [[...route.keyRun.lines], [route.keyRun.prison], route.keyRun.bael ? [route.keyRun.bael] : []] : [])]) {
+  const segs: { l: RouteLine; k: number; order: number }[] = [], cells = new Map<number, number[]>()
+  const cellOf = (u: number, v: number): number => Math.floor(u / 4) * 10000 + Math.floor(v / 4)
+  for (const l of group) for (let k = 1; k < l.h.length; k++) {
+    const i = segs.push({ l, k, order: segs.length }) - 1, cell = cellOf(l.at[k * 2]!, l.at[k * 2 + 1]!)
+    cells.set(cell, [...(cells.get(cell) ?? []), i])
+  }
+  const xz = (s: { l: RouteLine; k: number }, j: number): [number, number] => [s.l.at[(s.k - 1 + j) * 2]!, s.l.at[(s.k - 1 + j) * 2 + 1]!]
+  const meets = (a: (typeof segs)[number], b: (typeof segs)[number]): boolean => {
+    const [p, q] = [xz(a, 0), xz(a, 1)], [r, s] = [xz(b, 0), xz(b, 1)]
+    const side = (o: [number, number], e: [number, number], x: [number, number]): number => Math.sign((e[0] - o[0]) * (x[1] - o[1]) - (e[1] - o[1]) * (x[0] - o[0]))
+    return side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q)
+  }
+  for (const a of segs) for (const cell of [-1, 0, 1].flatMap((dv) => [-1, 0, 1].map((du) => cellOf(a.l.at[a.k * 2]! + du * 4, a.l.at[a.k * 2 + 1]! + dv * 4)))) for (const bi of cells.get(cell) ?? []) {
+    const b = segs[bi]!
+    if (b.order <= a.order + CROSS_SPAN * 2 || Math.abs(a.l.h[a.k]! - b.l.h[b.k]!) > 4 || !meets(a, b)) continue
+    const set = crossing.get(a.l) ?? new Set<number>()
+    for (let k = a.k - CROSS_SPAN; k <= a.k + CROSS_SPAN; k++) set.add(k)
+    crossing.set(a.l, set)
+  }
+}
 const topCut = Math.ceil(route.top + 12)
 uniforms.cut.value = topCut
 uniforms.lo.value = d.box.min.y
@@ -428,7 +455,7 @@ function draw(): void {
         if (l.breaks?.includes(k) || l.gaps.includes(k) || l.gaps.includes(k - 1)) return 'gap'
         if (l.side) return seen(k) ? 'side' : 'side-behind'
         const base = MAP === 230 && (l.h[k - 1]! + l.h[k]!) / 2 < deck ? 'lower' : 'main', c = cover.get(l)
-        if (c && c[k - 1]! <= cut && c[k]! <= cut) return `${base}-under`
+        if ((c && c[k - 1]! <= cut && c[k]! <= cut) || crossing.get(l)?.has(k)) return `${base}-under`
         return seen(k) ? base : `${base}-behind`
       }
       let k = 1
