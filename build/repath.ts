@@ -7,6 +7,9 @@ import { crosses, type WallIndex } from './walls'
 
 /** Grid step and how far from the drawn segment the search may go, in yards. */
 const GRID = 2, CORRIDOR = 20
+/** A stretch with no height (a gap) may search this wide, for a way down that is not on the drawn line (BRD's ramp
+ * below Angerforge's stairs), but not a walk over DETOUR times the straight length. */
+const WIDE = 50, DETOUR = 6
 /** Walls are tested at chest height over the path, as build/walls.ts crossings(). */
 const CHEST = 1.5
 /** A straight piece needs a floor within this many yards of its height at every yard. */
@@ -28,12 +31,12 @@ export function repath(line: RouteLine, s: Surfaces, walls: WallIndex, climb: (y
   }
   const clear = (a: N, b: N): boolean => !blocked(a, b) && onFloor(a, b)
 
-  const search = (p: N, q: N): N[] | null => {
+  const search = (p: N, q: N, corridor = CORRIDOR): N[] | null => {
     const snap = (x: number): number => Math.round(x / GRID) * GRID
     const du = q[0] - p[0], dv = q[1] - p[1], len2 = du * du + dv * dv
     const inCorridor = (u: number, v: number): boolean => {
       const t = len2 ? Math.max(0, Math.min(1, ((u - p[0]) * du + (v - p[1]) * dv) / len2)) : 0
-      return Math.hypot(u - p[0] - du * t, v - p[1] - dv * t) <= CORRIDOR
+      return Math.hypot(u - p[0] - du * t, v - p[1] - dv * t) <= corridor
     }
     const nearest = (list: number[], h: number): number | null => list.reduce<number | null>((a, z) => (Math.abs(z - h) <= climb(GRID) && (a === null || Math.abs(z - h) < Math.abs(a - h)) ? z : a), null)
     const sh = nearest(s.at(snap(p[0]), snap(p[1])), p[2])
@@ -88,6 +91,23 @@ export function repath(line: RouteLine, s: Surfaces, walls: WallIndex, climb: (y
       if (found) {
         for (const [u, v, z] of simplify(p, found, q)) (at.push(u, v), h.push(Math.round(z * 10) / 10))
         changed++
+      }
+    }
+    if (known === false && !line.gaps.includes(k - 1)) {
+      // a gap run from known k - 1 to the next known point b: walk it if a way exists, dropping the guessed heights
+      let b = k
+      while (b < line.h.length && line.gaps.includes(b)) b++
+      if (b < line.h.length) {
+        const end: N = [line.at[b * 2]!, line.at[b * 2 + 1]!, line.h[b]!], straight = Math.hypot(end[0] - p[0], end[1] - p[1])
+        const found = search(p, end) ?? search(p, end, WIDE)
+        if (found && found.length * GRID <= DETOUR * Math.max(straight, GRID)) {
+          for (const [u, v, z] of simplify(p, found, end)) (at.push(u, v), h.push(Math.round(z * 10) / 10))
+          at.push(end[0], end[1])
+          h.push(end[2])
+          changed++
+          k = b
+          continue
+        }
       }
     }
     if (line.gaps.includes(k)) gaps.push(h.length)
