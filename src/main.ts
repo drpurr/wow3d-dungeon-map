@@ -707,6 +707,7 @@ const onChange = (id: string, f?: (el: HTMLInputElement) => void): void =>
     req()
   })
 onChange('showRoute', (el) => (state.showRoute = el.checked))
+onChange('showProps', (el) => (d.props.visible = el.checked))
 onChange('showNormal', (el) => (state.normal = el.checked))
 onChange('showElite', (el) => (state.elite = el.checked))
 onChange('showSpawns', (el) => (state.spawnPoints = el.checked))

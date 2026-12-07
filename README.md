@@ -25,6 +25,7 @@ clicking a stop highlights the leg from the stop before it (or the entrance) and
 click on empty map clears it.
 A path drawn dashed and faint runs under an upper floor; it turns solid when Elevation cuts that floor away.
 Hovering a stop keeps its own level of the route bright and shows the lines to its reference spawns.
+Props hides the doodads (chains, banners, cages, crates).
 Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
 and gray route dots indicate missing or unconfirmed floor support.
 
