@@ -18,7 +18,7 @@ floors.ts (heights) -> route.ts (walk, hand fixes for BRD, GATE) -> repath.ts (a
 
 - After an extract, the running `npm run dev` (5174) serves broken data: the user must restart it. For your own checks use `npx vite --port 5181 --strictPort --bypass-lock`
 - Stop it with `pkill -f "[v]ite --port 5181"`: an unbracketed pattern also matches your own shell and kills it (exit 144)
-- Browser screenshots of the map can time out: use `cdp("Page.captureScreenshot", format="jpeg")`, or read tooltips through `js()`
+- No browser checks: automated browsing gets the user blocked by Google. Verify with `npm test`, `npm run build`, `npm run report` or a `npx tsx` script
 - Route edits in `walkRoute` use Twinmap's raw point numbers (`routesOf(map)[0]`), not route.json's (re-pathing adds points)
 - classic-db `dbscripts_on_go_*`: the target spawn guid is in `datalong` (`buddy_entry` is 0)
 

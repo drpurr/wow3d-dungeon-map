@@ -97,13 +97,7 @@ npm run dev   # then http://localhost:5173/ (viewer) or /debug.html
 
 Colours run blue (low) to red (high). Route: white main line, pink side ways, orange interpolated gaps, red stops.
 
-Headless screenshot (as used for the gate checks):
-
-```sh
-google-chrome-stable --headless=new --use-angle=swiftshader --enable-unsafe-swiftshader --hide-scrollbars \
-  --window-size=1400,1000 --virtual-time-budget=60000 --screenshot=top.png \
-  "http://localhost:5173/debug.html?zoom=1.8&cx=17700&cz=17200&spawns=1"
-```
+Checks: `npm test` (data and geometry), `npm run build` (typecheck).
 
 ## Output (`public/data/`)
 
