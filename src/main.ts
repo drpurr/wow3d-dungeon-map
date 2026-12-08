@@ -7,10 +7,18 @@ import { matchesEncounter } from './encounters'
 import type { HeightedRoute, RouteLine } from '../build/route'
 import type { Usable } from '../build/objects'
 
-const MAP = new URLSearchParams(location.search).get('map') === '230' ? 230 : 36
+const MAP = [230, 429].find((m) => String(m) === new URLSearchParams(location.search).get('map')) ?? 36
 const C = { mantle: '#181825', crust: '#11111b', text: '#cdd6f4', sub0: '#a6adc8', o2: '#9399b2', lav: '#b4befe', sapph: '#74c7ec', yellow: '#f9e2af', peach: '#fab387', red: '#f38ba8', mauve: '#cba6f7', flamingo: '#f2cdcd' }
 /** Extra hover notes for objects to use (objects.json), by object name. */
 const USE_NOTES: Record<string, string> = { 'The Shadowforge Lock': 'The closed doors bridge the road to General Angerforge' }
+/** Debug labels at spots under investigation (map u, v, height), always drawn. Remove each once it is settled. */
+const DEBUG_SPOTS: Record<number, { u: number; v: number; h: number; text: string }[]> = {
+  429: [
+    { u: 16279, v: 17056, h: -26, text: "Q2a: into Immol'thar's room, no floor -23 -> -29.5" },
+    { u: 16319, v: 17080, h: -26, text: "Q2b: out of Immol'thar's room, no floor -29.5 -> -23" },
+    { u: 16536, v: 16936, h: -4, text: 'Q3: loop to the upper floor starts/ends; -4 floor does not join' },
+  ],
+}
 const ROLE: Record<string, { color: string; label: string }> = { boss: { color: C.red, label: 'Boss' }, rare: { color: C.sapph, label: 'Rare' }, optional: { color: C.peach, label: 'Optional' }, objective: { color: C.yellow, label: 'Quest objective' } }
 const FONT = 'Inter, system-ui, sans-serif'
 const TILT = (30 * Math.PI) / 180
@@ -18,10 +26,30 @@ const DIM = 0.15
 
 interface Spawn { guid: number; name: string; minLevel: number; maxLevel: number; rank: string; u: number; v: number; z: number; verified: boolean; hidden?: boolean; pack?: number }
 
-// shortcut: areas by map position (same split as build/report.ts), not real floor layers; replace when extraction has layers
-const AREAS = ['all', 'mine', 'works', 'cove'] as const
-type Area = (typeof AREAS)[number]
-const areaOf = (u: number, v: number): Area => (u < 17620 ? 'mine' : u < 17700 && v > 17200 ? 'works' : 'cove')
+/** Floors as height bands (lo inclusive, hi exclusive, top to bottom) inside an area: a box [u0, v0, u1, v1] in map
+ * yards, or the whole map. Wings stand at different ground levels, so each has its own floors. The Forever client has
+ * no dungeon floor maps (UiMap): set by hand from the route and stop heights. */
+interface FloorArea { name: string; box?: [number, number, number, number]; floors: { name: string; lo: number; hi: number }[] }
+const FLOORS: Record<number, FloorArea[]> = {
+  36: [{ name: '', floors: [{ name: 'Upper mine', lo: 45, hi: Infinity }, { name: 'Ship and ramps', lo: 28, hi: 45 }, { name: 'Foundry and cove floor', lo: -Infinity, hi: 28 }] }],
+  230: [{ name: '', floors: [{ name: 'Upper', lo: -47, hi: Infinity }, { name: 'Lower', lo: -Infinity, hi: -47 }] }],
+  429: [
+    { name: 'North', box: [16400, 16150, 17150, 16800], floors: [{ name: 'Throne rooms', lo: 20, hi: Infinity }, { name: 'Upper courts', lo: -15, hi: 20 }, { name: 'Lower courts', lo: -Infinity, hi: -15 }] },
+    { name: 'West', box: [16150, 16800, 16905, 17300], floors: [{ name: 'Library', lo: 15, hi: Infinity }, { name: 'Halls', lo: -15, hi: 15 }, { name: 'Basement', lo: -40, hi: -15 }, { name: "Prince's vault", lo: -Infinity, hi: -40 }] },
+    { name: 'Courtyard', box: [16905, 16800, 17224, 17300], floors: [{ name: 'Courtyard', lo: -Infinity, hi: Infinity }] },
+    { name: 'East', box: [17224, 16650, 17850, 17300], floors: [{ name: 'Upper gallery', lo: 0, hi: Infinity }, { name: 'Halls', lo: -30, hi: 0 }, { name: 'Lower halls', lo: -70, hi: -30 }, { name: "Alzzin's grove", lo: -Infinity, hi: -70 }] },
+  ],
+}
+/** Every floor of the map in picker order, with its area. */
+const floors = (FLOORS[MAP] ?? []).flatMap((a) => a.floors.map((f, i) => ({ ...f, area: a, i, label: !a.name || a.floors.length === 1 ? f.name : `${a.name} · ${f.name}` })))
+const NO_BOX: [number, number, number, number] = [-1e9, -1e9, 1e9, 1e9]
+/** The wings the bar's arrows step through (none on a map with one unnamed area). */
+const areas = (FLOORS[MAP] ?? []).filter((a) => a.name)
+/** Geometry this far over a floor's top still belongs to it (its walls); above that the roof is cut away. */
+const ROOF = 8
+/** Strength of the other floors when faded, and the switch's fade time. */
+let GHOST = 0.35
+const FADE_MS = 250
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const wrap = $('wrap'), ui = $<HTMLCanvasElement>('ui'), tipEl = $('tip')
@@ -29,7 +57,6 @@ const dungeon = $<HTMLSelectElement>('dungeon'), status = $('status')
 dungeon.value = String(MAP)
 const title = dungeon.selectedOptions[0]!.text
 $('dungeon-name').textContent = title
-$('floor-control').hidden = MAP !== 36
 document.title = `${title} - route map`
 status.textContent = `Loading ${title}…`
 dungeon.addEventListener('change', () => {
@@ -72,13 +99,17 @@ const edgeQuad = new FullScreenQuad(new THREE.ShaderMaterial({
 }))
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 
-const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, area: { value: 0 }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
+const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
 const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] } // Twinmap buildings3d.ts
 // focus: the xz box (x0, z0, x1, z1) of a selected stop's leg; everything outside it dims
-const DIMMED = `if ((area != 0 && areaOf(w.xz) != area) || any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
-const AREA_OF = 'int areaOf(vec2 uv){ return uv.x < 17620.0 ? 1 : (uv.x < 17700.0 && uv.y > 17200.0 ? 2 : 3); }'
+// below: the chosen floor's bottom; what lies under it fades to ghost (0: hidden)
+const DIMMED = `if (w.y < below || !inBox(w.xz)) { if (ghost <= 0.0) discard; c = mix(vec3(0.094,0.094,0.145), c, ghost); }
+  if (any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
+const AREA_OF = 'uniform float below, ghost, roof; uniform vec4 box; bool inBox(vec2 p){ return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)); }'
+// the chosen floor's area loses what is over its roof; other areas fade whole (DIMMED)
+const OVER = '(w.y > cut || (w.y > roof && inBox(w.xz)))'
 // The outer magma wall sits roughly 60 yards above the Lyceum and occludes its playable floor from above.
 const LYCEUM_CUT = MAP === 230 ? 'if (w.y > -76.0 && w.x > 17460.0 && w.x < 17620.0 && w.z > 15655.0 && w.z < 15770.0) discard;' : ''
 const VERTEX = `attribute float layer; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
@@ -92,8 +123,8 @@ function paint(p: Paint): THREE.Material {
       depthWrite: false,
       side: THREE.DoubleSide,
       vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
-      fragmentShader: `uniform float cut, opacity; uniform vec3 color; uniform int area; uniform vec4 focus; varying vec3 w; ${AREA_OF}
-        void main(){ if (w.y > cut) discard; ${LYCEUM_CUT} vec3 c = color; ${DIMMED} gl_FragColor = vec4(c, opacity); }`,
+      fragmentShader: `uniform float cut, opacity; uniform vec3 color; uniform vec4 focus; varying vec3 w; ${AREA_OF}
+        void main(){ if (${OVER}) discard; ${LYCEUM_CUT} vec3 c = color; ${DIMMED} gl_FragColor = vec4(c, opacity); }`,
     })
   }
   if (p.ground) {
@@ -103,10 +134,10 @@ function paint(p: Paint): THREE.Material {
       side: THREE.DoubleSide,
       vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
       fragmentShader: `precision highp sampler2DArray;
-        uniform float lo, hi, cut; uniform int area; uniform vec4 focus; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
+        uniform float lo, hi, cut; uniform vec4 focus; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
         varying vec3 w; varying vec3 n; varying vec2 vUv; ${AREA_OF}
         void main(){
-          if (w.y > cut) discard;
+          if (${OVER}) discard;
           vec2 inBlock = vUv * 16.0, laid = inBlock * 8.0, dx = dFdx(laid), dy = dFdy(laid);
           vec2 piece = min(floor(inBlock), 15.0);
           vec4 ids = texelFetch(layers, ivec2(piece), 0);
@@ -134,7 +165,7 @@ function paint(p: Paint): THREE.Material {
     vertexShader: `attribute float layer; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       void main(){ n0 = normal; vUv = uv; vLayer = layer; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: `precision highp sampler2DArray;
-      uniform float lo, hi, cut, walls; uniform int area; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
+      uniform float lo, hi, cut, walls; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       #ifdef ARRAY
       uniform sampler2DArray map;
       #elif defined(TEX)
@@ -142,7 +173,7 @@ function paint(p: Paint): THREE.Material {
       #endif
       ${AREA_OF}
       void main(){
-        if (w.y > cut || (walls < 0.5 && abs(normalize(n).y) < 0.5)) discard;
+        if (${OVER} || (walls < 0.5 && abs(normalize(n).y) < 0.5)) discard;
         ${LYCEUM_CUT}
         #ifdef OPEN
         if (n0.y < -0.25) discard;
@@ -260,7 +291,7 @@ scene.add(grid)
 const describeStops = (items: HeightedRoute['stops']) => items.map((s) => {
   const own = spawns.filter((x) => matchesEncounter(x.name, s.name))
   const lo = Math.min(...own.map((x) => x.minLevel)), hi = Math.max(...own.map((x) => x.maxLevel))
-  return { ...s, area: areaOf(s.u, s.v), own, lvl: own.length ? (lo === hi ? `${lo}` : `${lo}–${hi}`) : '?' }
+  return { ...s, own, lvl: own.length ? (lo === hi ? `${lo}` : `${lo}–${hi}`) : '?' }
 })
 const fullStops = describeStops(route.stops)
 const keyStops = describeStops(route.keyRun?.stops ?? [])
@@ -277,9 +308,11 @@ const rankLabel = (r: string): string => (r.includes('elite') ? 'Elite' : r === 
 // --- camera: orbit around a target on the ground, orthographic, zoom in pixels per yard ---
 const cam = { target: new THREE.Vector3(), zoom: 1, tilt: TILT, yaw: 0 }
 let W = 800, H = 500, dpr = 1
-const state = { showRoute: true, normal: false, elite: true, spawnPoints: true, simplify: false, floor: 'all' as Area }
+const state = { showRoute: true, normal: false, elite: true, spawnPoints: true, simplify: false, area: -1, floor: -1, others: 'faded', adjacent: false }
+/** The floor switch's fade: from, to and start time of the ghost strength. */
+const fade = { from: 1, to: 1, at: 0 }
 let selectedStop: string | null = null
-const elevation = $<HTMLSelectElement>('elevation'), deck = -47
+const deck = -47
 const routeChoice = $<HTMLSelectElement>('route-choice')
 routeChoice.querySelector('option[value="bael"]')!.toggleAttribute('hidden', !route.keyRun?.bael)
 $('route-controls').hidden = !route.keyRun
@@ -335,7 +368,14 @@ function ground(sx: number, sy: number): THREE.Vector3 {
 // --- drawing ---
 interface Hit { x: number; y: number; r: number; pri: number; id: string; tip: { title: string; color: string; line1: string; line2: string } }
 let hits: Hit[] = [], hoverId: string | null = null, raf = 0
-const fa = (a: Area): number => (state.floor === 'all' || state.floor === a ? 1 : DIM)
+/** The heights the chosen floor shows at full strength (with its neighbours when asked), or all. */
+function band(): { lo: number; hi: number; box: [number, number, number, number] } {
+  if (state.floor < 0) return { lo: -Infinity, hi: Infinity, box: areas[state.area]?.box ?? NO_BOX }
+  const f = floors[state.floor]!, near = (d: number) => (state.adjacent ? f.area.floors[f.i + d] : undefined)
+  return { lo: (near(1) ?? f).lo, hi: (near(-1) ?? f).hi, box: f.area.box ?? NO_BOX }
+}
+/** Strength of something at height h: 0 above the cut roof (or hidden below), the ghost below the floor, else 1. */
+let floorA = (h: number, u: number, v: number): number => (h + u + v > Infinity ? 0 : 1)
 const req = (): void => void (raf ||= requestAnimationFrame(() => ((raf = 0), draw())))
 const allStops = [...fullStops, ...keyStops]
 
@@ -414,10 +454,20 @@ function leg(name: string, stops: { name: string; u: number; h: number; v: numbe
 
 function draw(): void {
   place()
-  uniforms.area.value = AREAS.indexOf(state.floor)
-  const cut = elevation.value === 'lower' ? deck : topCut
-  const onDeck = (h: number): boolean => h <= cut && (elevation.value !== 'upper' || h >= deck)
+  const b = band(), t = Math.min(1, (performance.now() - fade.at) / FADE_MS), ghost = fade.from + (fade.to - fade.from) * t
+  if (t < 1) req()
+  const cut = topCut, roof = b.hi + ROOF, [u0, v0, u1, v1] = b.box
   uniforms.cut.value = cut
+  uniforms.roof.value = Math.min(roof, 1e9)
+  uniforms.below.value = Math.max(b.lo - 1, -1e9)
+  uniforms.ghost.value = ghost
+  uniforms.box.value.set(u0, v0, u1, v1)
+  floorA = (h: number, u: number, v: number): number => {
+    if (h > cut) return 0
+    if (u < u0 || u > u1 || v < v0 || v > v1) return ghost
+    return h > roof ? 0 : h < b.lo - 1 ? ghost : 1
+  }
+  const onDeck = (h: number, u: number, v: number): boolean => floorA(h, u, v) > 0
   const objective = keyStops.find((s) => s.role === 'objective')
   const stops = objective && ['inbound', 'bael'].includes(routeChoice.value) ? [...fullStops, objective] : fullStops
   const selected = routeChoice.value === 'outbound' ? keyStops.slice(0, 2).map((s) => s.name)
@@ -455,7 +505,9 @@ function draw(): void {
     for (const l of activeLines()) {
       const first = lineProbe.get(l), seen = (k: number): boolean => first === undefined || !behind(first + k - 1) || !behind(first + k)
       const style = (k: number): string => {
-        if (!onDeck((l.h[k - 1]! + l.h[k]!) / 2)) return 'hidden'
+        const mid = (l.h[k - 1]! + l.h[k]!) / 2, mu = (l.at[k * 2 - 2]! + l.at[k * 2]!) / 2, mv = (l.at[k * 2 - 1]! + l.at[k * 2 + 1]!) / 2
+        if (!onDeck(mid, mu, mv)) return 'hidden'
+        if (floorA(mid, mu, mv) < 1) return 'ghost'
         if (l.lava?.includes(k)) return 'lava'
         if (l.breaks?.includes(k) || l.gaps.includes(k) || l.gaps.includes(k - 1)) return 'gap'
         if (l.side) return seen(k) ? 'side' : 'side-behind'
@@ -468,6 +520,7 @@ function draw(): void {
         const s = style(k), run = [k - 1]
         while (k < l.h.length && style(k) === s) run.push(k++)
         if (s === 'hidden' || (s === 'side' && state.simplify)) continue
+        if (s === 'ghost' && l.side && state.simplify) continue
         runs.push({ s, points: run.map((i) => proj(l.at[i * 2]!, l.h[i]! + 0.3, l.at[i * 2 + 1]!)), h: run.reduce((sum, i) => sum + l.h[i]!, 0) / run.length })
       }
     }
@@ -475,6 +528,16 @@ function draw(): void {
       const under = style.endsWith('-under'), hid = style.endsWith('-behind'), s = style.replace(/-(under|behind)$/, '')
       ctx.globalAlpha = focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25
       if (under) ctx.globalAlpha *= 0.55
+      if (s === 'ghost') {
+        ctx.globalAlpha *= ghost
+        ctx.setLineDash([])
+        ctx.strokeStyle = C.mauve
+        ctx.lineWidth = 2
+        ctx.beginPath()
+        points.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
+        ctx.stroke()
+        continue
+      }
       if (hid) ctx.globalAlpha *= 0.35
       ctx.beginPath()
       points.forEach(([x, y], j) => {
@@ -482,11 +545,12 @@ function draw(): void {
       })
       if (s === 'main' || s === 'lower') {
         ctx.setLineDash(under ? [5, 5] : hid ? [3, 5] : [])
+        const bold = state.floor >= 0 || state.area >= 0 ? 1.5 : 0
         ctx.strokeStyle = C.crust
-        ctx.lineWidth = 7
+        ctx.lineWidth = 7 + bold * 2
         ctx.stroke()
         ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
-        ctx.lineWidth = 3.5
+        ctx.lineWidth = 3.5 + bold
       } else if (s === 'side') {
         ctx.globalAlpha *= 0.7
         ctx.setLineDash([6, 5])
@@ -538,12 +602,12 @@ function draw(): void {
     const eliteIn = ramp(1.5, 2.5), normalIn = ramp(2.5, 4)
     const blips: { id: string; x: number; y: number; a: number; n: number; members: Spawn[] }[] = []
     for (const [packId, pack] of packs) {
-      const visible = pack.filter((s) => onDeck(s.z) && (s.rank.includes('elite') ? showElite : showNormal))
+      const visible = pack.filter((s) => onDeck(s.z, s.u, s.v) && (s.rank.includes('elite') ? showElite : showNormal))
       if (!visible.length) continue
       const projected = visible.map((s) => proj(s.u, s.z + 0.4, s.v))
       const x = projected.reduce((sum, p) => sum + p[0], 0) / visible.length
       const y = projected.reduce((sum, p) => sum + p[1], 0) / visible.length
-      const id = visible.length > 1 ? `pack${packId}` : `t${visible[0]!.guid}`, a = fa(areaOf(visible[0]!.u, visible[0]!.v))
+      const id = visible.length > 1 ? `pack${packId}` : `t${visible[0]!.guid}`, a = floorA(visible[0]!.z, visible[0]!.u, visible[0]!.v)
       // zoomed out: fold into a nearby badge of the same dimming
       const near = cam.zoom < 2.5 ? blips.find((b) => b.a === a && Math.hypot(b.x - x, b.y - y) < 18) : undefined
       if (!near) {
@@ -597,12 +661,12 @@ function draw(): void {
 
   const labels: { left: number; right: number; y: number }[] = []
   for (const s of [...stops].sort((a, b) => a.h - b.h)) {
-    if (!onDeck(s.h)) continue
+    if (!onDeck(s.h, s.u, s.v)) continue
     const number = selected.indexOf(s.name) + 1
-    const a = fa(s.area)
+    const a = floorA(s.h, s.u, s.v)
     const [x, y] = proj(s.u, s.h + 0.6, s.v)
     for (const sp of state.spawnPoints && !state.simplify ? s.own : []) {
-      if (!onDeck(sp.z)) continue
+      if (!onDeck(sp.z, sp.u, sp.v)) continue
       ctx.globalAlpha = a * fo(`spawn${sp.guid}`) * (behind(spawnProbe.get(sp.guid)) ? 0.4 : 1)
       const [px, py] = proj(sp.u, sp.z + 0.6, sp.v)
       if (Math.hypot(px - x, py - y) <= 16) continue
@@ -671,9 +735,18 @@ function draw(): void {
     if (a === 1)
       hits.push({ x, y, r: 13, pri: 3, id: s.name, tip: { title: s.name, color: col, line1: s.role === 'objective' ? 'Turn in Ironfel for the Shadowforge Key' : `${ROLE[s.role]?.label ?? s.role} · Lv ${s.lvl}`, line2: [state.showRoute && number ? `Stop ${number}` : '', note].filter(Boolean).join(' · ') } })
   }
+  for (const d of DEBUG_SPOTS[MAP] ?? []) {
+    const [x, y] = proj(d.u, d.h, d.v)
+    ctx.globalAlpha = 1
+    ctx.beginPath()
+    ctx.arc(x, y, 6, 0, Math.PI * 2)
+    ctx.fillStyle = C.mauve
+    ctx.fill()
+    label(d.text, x + 10, y + 4, C.mauve)
+  }
   // things to use on the way (Classic DB game object positions)
   for (const m of state.showRoute ? marks : []) {
-    if (!onDeck(m.h)) continue
+    if (!onDeck(m.h, m.u, m.v)) continue
     const [x, y] = proj(m.u, m.h + 0.6, m.v)
     ctx.globalAlpha = fo(m.name)
     ctx.beginPath()
@@ -873,8 +946,65 @@ onChange('showNormal', (el) => (state.normal = el.checked))
 onChange('showElite', (el) => (state.elite = el.checked))
 onChange('showSpawns', (el) => (state.spawnPoints = el.checked))
 onChange('simplify', (el) => (state.simplify = el.checked))
-onChange('floor', (el) => (state.floor = el.value as Area))
-onChange('elevation')
+// the floor bar: arrows step through the wings (All first), the layers button opens the grouped floor list
+const floorSelect = $<HTMLSelectElement>('floor')
+floorSelect.append(new Option('All floors', '-1'), document.createElement('hr'))
+for (const a of FLOORS[MAP] ?? []) {
+  const opts = floors.flatMap((f, i) => (f.area === a ? [new Option(f.name, String(i))] : []))
+  if (!a.name || opts.length === 1) {
+    floorSelect.append(...opts)
+    continue
+  }
+  const group = document.createElement('optgroup')
+  group.label = a.name
+  group.append(...opts)
+  floorSelect.append(group)
+}
+$('floor-bar').hidden = !floors.length
+for (const id of ['floor-prev', 'floor-next']) $(id).hidden = !areas.length
+const setView = (area: number, floor: number): void => {
+  const was = state.floor >= 0 || state.area >= 0
+  state.floor = floor
+  state.area = floor >= 0 ? areas.indexOf(floors[floor]!.area) : area
+  floorSelect.value = String(floor)
+  if (floor < 0 && area >= 0) floorSelect.selectedIndex = -1
+  ;($<HTMLButtonElement>('floor-prev')).disabled = state.area <= -1
+  ;($<HTMLButtonElement>('floor-next')).disabled = state.area >= areas.length - 1
+  const wing = areas[state.area]?.name, f = floors[floor]
+  const name = f && f.area.floors.length > 1 ? f.name : ''
+  $('floor-label').innerHTML = wing ? `<b>${wing}</b>${name ? ` · ${name}` : ''}` : `<b>${f?.name ?? 'All floors'}</b>`
+  // the chosen floor's number in its wing (the whole map's when it has no wings), counted from the bottom
+  const own = floors.filter((x) => x.area === f?.area)
+  $('floor-chips').textContent = f ? `${own.length - f.i}F` : ''
+  $('floor-chips').title = f?.label ?? ''
+  const on = state.floor >= 0 || state.area >= 0, target = !on ? 1 : state.others === 'hidden' ? 0 : GHOST
+  if (was !== on || fade.to !== target || on) Object.assign(fade, { from: was ? fade.to : 1, to: target, at: performance.now() })
+  hoverId = null
+  hideTip()
+  req()
+}
+const setFloor = (i: number): void => setView(state.area, i)
+// browsers restore form values on reload: start from the defaults instead
+$<HTMLSelectElement>('other-floors').value = state.others
+$<HTMLInputElement>('adjacent').checked = state.adjacent
+setView(-1, -1)
+if (import.meta.env.DEV) {
+  // dev only: tune the faded floors' strength live
+  const row = document.createElement('label')
+  row.innerHTML = `<span>Fade strength (dev): <output>${GHOST}</output></span><input type="range" min="0" max="1" step="0.05" value="${GHOST}">`
+  $('adjacent').parentElement!.after(row)
+  row.querySelector('input')!.addEventListener('input', (e) => {
+    GHOST = Number((e.target as HTMLInputElement).value)
+    row.querySelector('output')!.textContent = String(GHOST)
+    if ((state.floor >= 0 || state.area >= 0) && state.others === 'faded') Object.assign(fade, { from: GHOST, to: GHOST, at: 0 })
+    req()
+  })
+}
+floorSelect.addEventListener('change', () => setFloor(Number(floorSelect.value)))
+$('floor-prev').addEventListener('click', () => setView(state.area - 1, -1))
+$('floor-next').addEventListener('click', () => setView(state.area + 1, -1))
+onChange('other-floors', (el) => ((state.others = el.value), setFloor(state.floor)))
+onChange('adjacent', (el) => (state.adjacent = el.checked))
 onChange('route-choice', () => {
   selectedStop = null
   const note = $('route-note')

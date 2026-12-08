@@ -9,13 +9,13 @@ import { crosses, type WallIndex } from './walls'
 const GRID = 2, CORRIDOR = 20
 /** A stretch with no height (a gap) may search this wide, for a way down that is not on the drawn line (BRD's ramp
  * below Angerforge's stairs), but not a walk over DETOUR times the straight length. */
-const WIDE = 50, DETOUR = 6
+const WIDE = 60, DETOUR = 6
 /** Walls are tested at chest height over the path, as build/walls.ts crossings(). */
 const CHEST = 1.5
 /** A straight piece needs a floor within this many yards of its height at every yard. */
 const ON_FLOOR = 2
 /** Search size cap per segment, so a hopeless segment cannot stall the extract. */
-const MAX_NODES = 40000
+const MAX_NODES = 200000
 
 type N = [number, number, number] // u, v, h
 
@@ -87,7 +87,7 @@ export function repath(line: RouteLine, s: Surfaces, walls: WallIndex, climb: (y
     const p: N = [line.at[k * 2 - 2]!, line.at[k * 2 - 1]!, line.h[k - 1]!], q: N = [line.at[k * 2]!, line.at[k * 2 + 1]!, line.h[k]!]
     const known = !line.gaps.includes(k - 1) && !line.gaps.includes(k)
     if (known && !clear(p, q)) {
-      const found = search(p, q)
+      const found = search(p, q) ?? search(p, q, WIDE) ?? search(p, q, WIDE * 2)
       if (found) {
         for (const [u, v, z] of simplify(p, found, q)) (at.push(u, v), h.push(Math.round(z * 10) / 10))
         changed++
@@ -99,7 +99,7 @@ export function repath(line: RouteLine, s: Surfaces, walls: WallIndex, climb: (y
       while (b < line.h.length && line.gaps.includes(b)) b++
       if (b < line.h.length) {
         const end: N = [line.at[b * 2]!, line.at[b * 2 + 1]!, line.h[b]!], straight = Math.hypot(end[0] - p[0], end[1] - p[1])
-        const found = search(p, end) ?? search(p, end, WIDE)
+        const found = search(p, end) ?? search(p, end, WIDE) ?? search(p, end, WIDE * 2)
         if (found && found.length * GRID <= DETOUR * Math.max(straight, GRID)) {
           for (const [u, v, z] of simplify(p, found, end)) (at.push(u, v), h.push(Math.round(z * 10) / 10))
           at.push(end[0], end[1])

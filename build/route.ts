@@ -29,8 +29,9 @@ export interface HeightedRoute {
   /** Highest walked height: everything above it is cave shell or surface (the viewer's shell line). */
   top: number
 }
-export interface RouteLine { side: boolean; at: number[]; h: number[]; gaps: number[]; lava?: number[]; breaks?: number[] }
-interface RouteStop { role: 'boss' | 'rare' | 'optional' | 'objective'; name: string; u: number; v: number; h: number; pin?: number; from: 'surface' | 'route' }
+/** wing: the Twinmap route a line or stop comes from, on maps with several (Dire Maul); level: Twinmap's floor level. */
+export interface RouteLine { side: boolean; at: number[]; h: number[]; gaps: number[]; lava?: number[]; breaks?: number[]; wing?: string; level?: number }
+export interface RouteStop { role: 'boss' | 'rare' | 'optional' | 'objective'; name: string; u: number; v: number; h: number; pin?: number; from: 'surface' | 'route'; wing?: string }
 
 /** Yards walked between two height samples. */
 const SAMPLE = 2
@@ -43,10 +44,13 @@ const ANCHOR = 5
 const { DUNGEON_ROUTES } = await twinmap<{ DUNGEON_ROUTES: Route[] }>('shared/dungeon-routes')
 const { PIN_HEIGHTS } = await twinmap<{ PIN_HEIGHTS: Record<number, Record<string, number>> }>('shared/pin-heights')
 
-export function routeOf(map: number): Route {
+/** Every Twinmap route of a map: one per wing on Dire Maul, one elsewhere. */
+export function routesOf(map: number): Route[] {
   const found = DUNGEON_ROUTES.filter((r) => r.map === map)
-  if (found.length !== 1) throw new Error(`map ${map} has ${found.length} routes in Twinmap, expected 1`)
-  return found[0]!
+  if (!found.length) throw new Error(`map ${map} has no route in Twinmap`)
+  // BRD's and Deadmines' hand fixes and key run cut a single route by point number
+  if ((map === 230 || map === 36) && found.length !== 1) throw new Error(`map ${map} has ${found.length} routes in Twinmap, expected 1`)
+  return found
 }
 
 /** The surface nearest to `from` within the climb limit for `dist` yards walked, or null. */
@@ -244,14 +248,40 @@ function withGate(s: Surfaces): Surfaces {
   }
 }
 
+/** Twinmap's floor for the start of a wing: its named entrance pin, else the floor at the wing's first point nearest
+ * its first boss's pin (Dire Maul has no entrance pins). */
+function entranceOf(map: number, r: Route, s: Surfaces, pins: Record<string, number>): number {
+  if (map === 230) return pins['Blackrock Depths']!
+  const named = Object.entries(pins).find(([k]) => !r.stops.some((st) => st[1] === k) && /^The /.test(k))?.[1]
+  if (named !== undefined) return named
+  const first = r.stops.find(([, name]) => pins[name] !== undefined), at = s.at(r.lines[0]!.at[0]!, r.lines[0]!.at[1]!)
+  if (!first || !at.length) throw new Error(`no entrance height for ${r.key}: no pinned stop or no floor at its first point`)
+  const pin = pins[first[1]]!
+  return at.reduce((a, b) => (Math.abs(b - pin) < Math.abs(a - pin) ? b : a))
+}
+
 export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): HeightedRoute {
   if (map === 230) s = withGate(s)
-  const r = routeOf(map), pins = PIN_HEIGHTS[map] ?? {}
-  const entrance = map === 230 ? pins['Blackrock Depths'] : Object.entries(pins).find(([k]) => !r.stops.some((st) => st[1] === k) && /^The /.test(k))?.[1]
-  if (entrance === undefined) throw new Error(`no entrance height in Twinmap's PIN_HEIGHTS for map ${map}`)
+  const routes = routesOf(map), pins = PIN_HEIGHTS[map] ?? {}, lines: RouteLine[] = [], stops: RouteStop[] = []
+  for (const r of routes) {
+    const wing = routes.length > 1 ? { wing: r.key } : {}
+    const got = walkRoute(map, r, s, pins, walls)
+    lines.push(...got.lines.map((l) => ({ ...l, ...wing })))
+    stops.push(...got.stops.map((st) => ({ ...st, ...wing })))
+  }
+  const top = Math.max(...lines.flatMap((l) => l.h), ...stops.map((x) => x.h))
+  const keyRun = map === 230 ? shadowforgeRun(routes[0]!, s, entranceOf(map, routes[0]!, s, pins), stops, walls) : undefined
+  lines.forEach((line) => checkSegments(line, s))
+  const r = routes[0]!, key = routes.length > 1 ? r.key.replace(/_[^_]*$/, '') : r.key
+  return { key, map, ...(r.rough ? { rough: true } : {}), source: 'Forever Dungeon Routes via twinmap shared/dungeon-routes.ts', lines, stops, top, keyRun }
+}
+
+/** Heights for one Twinmap route (one wing). */
+function walkRoute(map: number, r: Route, s: Surfaces, pins: Record<string, number>, walls?: WallIndex): { lines: RouteLine[]; stops: RouteStop[] } {
+  const entrance = entranceOf(map, r, s, pins)
   // a stop is where the route stops for the encounter, not where the creature spawns (Sneed's Shredder: 23 yards
   // apart and 8 yards lower): its height is the surface at the stop, the pin only choosing between stacked decks
-  const stops = r.stops.map(([role, name, u, v]): HeightedRoute['stops'][number] => {
+  const stops = r.stops.map(([role, name, u, v]): RouteStop => {
     const pin = pins[name] ?? (map === 230 ? pins[name === 'The Seven' ? "Doom'rel" : name.split(' & ')[0]!] : undefined)
     // A nearby upper deck is not a floor for the lower passage under it.
     const at = s.at(u, v).filter((h) => map !== 230 || pin === undefined || Math.abs(h - pin) <= 12)
@@ -283,11 +313,11 @@ export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): Height
       17154, 16326, 17130, 16310, 17106, 16310, 17052, 16370, 17028, 16394, ...mains[1].at.slice(50 * 2)]
   }
   const all = mains.flatMap((l) => l.at), walked = walkLine(all, entrance, s, undefined, anchorsOf(all))
-  const lines: HeightedRoute['lines'] = []
+  const lines: RouteLine[] = []
   let first = 0
   for (const l of mains) {
     const n = l.at.length / 2
-    lines.push({ side: false, at: l.at, h: walked.h.slice(first, first + n), gaps: walked.gaps.filter((k) => k >= first && k < first + n).map((k) => k - first) })
+    lines.push({ side: false, at: l.at, h: walked.h.slice(first, first + n), gaps: walked.gaps.filter((k) => k >= first && k < first + n).map((k) => k - first), level: l.level })
     first += n
   }
   // A side way can continue a previously walked side way, including across an in-game map layer boundary.
@@ -303,7 +333,7 @@ export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): Height
     const eu = l.at.at(-2)!, ev = l.at.at(-1)!
     const stop = r.stops.find(([, name, u, v]) => pins[name] !== undefined && Math.hypot(u - eu, v - ev) < 10)
     const endAt = stop ? s.at(eu, ev) : [], end = stop && endAt.length ? endAt.reduce((a, b) => (Math.abs(b - pins[stop[1]]!) < Math.abs(a - pins[stop[1]]!) ? b : a)) : undefined
-    lines.push({ side: true, at: l.at, ...walkLine(l.at, from, s, end, anchorsOf(l.at)) })
+    lines.push({ side: true, at: l.at, ...walkLine(l.at, from, s, end, anchorsOf(l.at)), level: l.level })
   }
   if (walls) for (const line of lines) repath(line, s, walls, climb)
   // a stop with no surface takes the route's height nearest it
@@ -315,10 +345,7 @@ export function heightRoute(map: number, s: Surfaces, walls?: WallIndex): Height
       if (d < best) ((best = d), (st.h = m.h[k]!))
     }
   }
-  const top = Math.max(...lines.flatMap((l) => l.h), ...stops.map((x) => x.h))
-  const keyRun = map === 230 ? shadowforgeRun(r, s, entrance, stops, walls) : undefined
-  if (map === 230) lines.forEach((line) => checkSegments(line, s))
-  return { key: r.key, map, ...(r.rough ? { rough: true } : {}), source: 'Forever Dungeon Routes via twinmap shared/dungeon-routes.ts', lines, stops, top, keyRun }
+  return { lines, stops }
 }
 
 /** Every line of a route, key run included, sampled about every 2 yards as [u, v, h]. */

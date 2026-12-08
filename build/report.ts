@@ -37,8 +37,22 @@ for (const x of off) {
   console.log(`  OFF guid ${x.guid} ${x.name} z ${x.z.toFixed(1)} surfaces ${at.map((h) => h.toFixed(1)).join(' ') || 'none'}${x.movement ? ' (moves)' : ''}`)
 }
 
+const name = (l: RouteLine, i: number): string => `line ${i}${l.wing ? ` (${l.wing}, level ${l.level})` : ''}${l.side ? ' (side)' : ''}`
+const wings = [...new Set(route.lines.map((l) => l.wing))].filter((w) => w)
+if (wings.length) {
+  console.log('\nwing start heights (no entrance pin: the floor at the first point nearest the first boss pin):')
+  for (const w of wings) {
+    const l = route.lines.find((x) => x.wing === w)!, st = route.stops.find((x) => x.wing === w && x.pin !== undefined)
+    console.log(`  ${w}: ${l.h[0]} at ${l.at[0]!.toFixed(0)}, ${l.at[1]!.toFixed(0)}; floors there ${s.at(l.at[0]!, l.at[1]!).map((h) => h.toFixed(1)).join(' ')}; ${st?.name} pin ${st?.pin}`)
+  }
+}
+
 console.log('\nroute points with no surface in climb reach (height interpolated):')
-route.lines.forEach((l, i) => l.gaps.length && console.log(`  line ${i}${l.side ? ' (side)' : ''}: points ${l.gaps.join(', ')}`))
+route.lines.forEach((l, i) => l.gaps.length && console.log(`  ${name(l, i)}: points ${l.gaps.join(', ')}`))
+
+console.log('\nroute breaks (segments mostly off any floor):')
+route.lines.forEach((l, i) => l.breaks?.length && console.log(`  ${name(l, i)}: points ${l.breaks.join(', ')}`))
+console.log(`  total: ${route.lines.reduce((n, l) => n + (l.breaks?.length ?? 0), 0)} breaks, ${route.lines.reduce((n, l) => n + l.gaps.length, 0)} gaps`)
 
 // a break near a door something toggles, or near the thing used: the level may change in game (BRD's Giant Doors
 // close into a bridge; the old cliff break there was 75 yd from the lock)
@@ -50,7 +64,7 @@ console.log(`\nroute breaks within ${NEAR_DOOR} yd of a door something opens or 
 route.lines.forEach((l, i) => {
   for (const k of l.breaks ?? []) {
     const near = doors.filter((d) => [k - 1, k].some((j) => j >= 0 && Math.hypot(l.at[j * 2]! - d.u, l.at[j * 2 + 1]! - d.v) <= NEAR_DOOR))
-    for (const d of near) console.log(`  line ${i} point ${k}: ${d.name} (${d.note}) at ${d.u.toFixed(0)}, ${d.v.toFixed(0)}, ${d.h.toFixed(0)}`)
+    for (const d of near) console.log(`  ${name(l, i)} point ${k}: ${d.name} (${d.note}) at ${d.u.toFixed(0)}, ${d.v.toFixed(0)}, ${d.h.toFixed(0)}`)
   }
 })
 
