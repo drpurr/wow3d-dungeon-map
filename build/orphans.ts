@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { inflateSync } from 'node:zlib'
+import { deflateSync, inflateSync } from 'node:zlib'
 import { HIDDEN_TEXTURES } from '../src/hidden'
 import { precomputedRoutePoints } from './build-routes'
+import { surfaces } from './geometry'
 import type { PrecomputedRoute } from './router/types'
 import type { Spawn } from './spawns'
 import { createUnionFind } from './union-find'
@@ -18,6 +19,9 @@ type View = { cut: number; roof: number; below: number; box: [number, number, nu
 type BuildingMask = { tris: number[]; masks: number[] }
 type LargeComponent = { view: number; tris: number[] }
 type GroundBlock = { col: number; row: number; heights: Int16Array; kinds?: Uint8Array }
+type SurfaceAt = (u: number, v: number) => number[]
+export type SpotlightHead = { u0: number; v0: number; w: number; h: number; cell: number; views: number }
+type Spotlight = { header: SpotlightHead; data: Uint8Array }
 
 function viewsOf(route: Pick<PrecomputedRoute, 'top' | 'floors'>): View[] {
   const cut = Math.ceil(route.top + 12)
@@ -46,7 +50,8 @@ export function computeBuildingOrphans(
   route: Pick<PrecomputedRoute, 'top' | 'floors'>,
   carried: readonly V[],
   floating: readonly number[] = [],
-): BuildingMask & { large: LargeComponent[] } {
+  surfaceAt?: SurfaceAt,
+): BuildingMask & { large: LargeComponent[]; hover: BuildingMask } {
   const excluded = new Set(floating)
   const eligible: number[] = []
   const points: V[] = [], seams: string[] = []
@@ -64,7 +69,8 @@ export function computeBuildingOrphans(
     }
   }
   const masks = new Uint32Array(b.idx.length / 3), large: LargeComponent[] = []
-  if (!eligible.length) return { tris: [], masks: [], large }
+  const hoverMasks = surfaceAt && new Uint32Array(masks.length)
+  if (!eligible.length) return { tris: [], masks: [], large, hover: { tris: [], masks: [] } }
 
   viewsOf(route).forEach((view, bit) => {
     const { find, join } = createUnionFind(b.n)
@@ -108,31 +114,95 @@ export function computeBuildingOrphans(
     }
     const support = carriedInView(carried, view, bit)
     const orphans = new Map<number, Component>()
+    const hoverSamples = new Map<number, number>()
     for (const [root, part] of components) {
       if (part === shell || part.verts < MIN_VERTS) continue
       const { lo, hi } = part
-      if (support.some(([u, v, h]) =>
+      if (!support.some(([u, v, h]) =>
         u >= lo[0] - 2 && u <= hi[0] + 2 && v >= lo[2] - 2 && v <= hi[2] + 2 &&
-        h >= lo[1] - 3 && h <= hi[1] + 4)) continue
-      orphans.set(root, part)
+        h >= lo[1] - 3 && h <= hi[1] + 4)) {
+        orphans.set(root, part)
+      } else if (surfaceAt && !support.some(([u, v, h]) =>
+        u >= lo[0] && u <= hi[0] && v >= lo[2] && v <= hi[2] &&
+        h >= lo[1] - 1 && h <= hi[1] + 3)) {
+        hoverSamples.set(root, 0)
+      }
+    }
+    if (surfaceAt && hoverSamples.size) for (const i of seen.values()) {
+      const root = find(i), samples = hoverSamples.get(root)
+      if (samples === undefined || samples >= 16) continue
+      const { lo, hi } = components.get(root)!
+      const [u, y, v] = points[i]!
+      if (y > lo[1] + 0.5) continue
+      const thick = hi[1] - lo[1] >= 0.3
+      const supported = surfaceAt(u, v).some((h) => y - h <= 3 && (thick ? h <= lo[1] + 0.25 : h < lo[1] - 0.1))
+      if (supported) hoverSamples.delete(root)
+      else hoverSamples.set(root, samples + 1)
     }
     anchors.forEach((anchor, k) => {
       if (anchor < 0) return
-      const part = orphans.get(find(anchor))
-      if (!part) return
+      const root = find(anchor), part = orphans.get(root)
       const t = eligible[k]!
-      masks[t / 3]! |= 1 << bit
-      part.tris.push(t)
+      if (part) {
+        masks[t / 3]! |= 1 << bit
+        part.tris.push(t)
+      } else if (hoverMasks && hoverSamples.has(root)) {
+        hoverMasks[t / 3]! |= 1 << bit
+      }
     })
     for (const { tris } of orphans.values()) {
       if (tris.length > masks.length * 0.05) large.push({ view: bit, tris })
     }
   })
+  return { ...packBuildingMasks(masks), large, hover: packBuildingMasks(hoverMasks) }
+}
+
+function packBuildingMasks(masks?: Uint32Array): BuildingMask {
   const out: BuildingMask = { tris: [], masks: [] }
-  masks.forEach((mask, i) => {
+  masks?.forEach((mask, i) => {
     if (mask) { out.tris.push(i * 3); out.masks.push(mask) }
   })
-  return { ...out, large }
+  return out
+}
+
+export function computeSpotlight(blocks: readonly Pick<GroundBlock, 'col' | 'row'>[], route: PrecomputedRoute): Spotlight | null {
+  if (!blocks.length) return null
+  const cell = 8, blockYards = 1600 / 3
+  const cols = blocks.map((b) => b.col), rows = blocks.map((b) => b.row)
+  const u0 = Math.floor(Math.min(...cols) * blockYards / cell) * cell
+  const v0 = Math.floor(Math.min(...rows) * blockYards / cell) * cell
+  const w = Math.ceil((Math.max(...cols) + 1) * blockYards / cell) - u0 / cell
+  const h = Math.ceil((Math.max(...rows) + 1) * blockYards / cell) - v0 / cell
+  const views = viewsOf(route)
+  const data = new Uint8Array(w * h * views.length)
+  const segments = Object.values(route.variants).flatMap(({ lines }) => lines.flatMap((l) =>
+    l.h.slice(1).map((height, i) => ({
+      u: l.at[i * 2]!, v: l.at[i * 2 + 1]!, endU: l.at[i * 2 + 2]!, endV: l.at[i * 2 + 3]!,
+      mh: (l.h[i]! + height) / 2,
+    })),
+  ))
+  const limit = 255, distances = new Float64Array(w * h)
+  views.forEach((view, bit) => {
+    const local = bit ? segments.filter(({ u, v, endU, endV, mh }) =>
+      inside(view, (u + endU) / 2, (v + endV) / 2) && mh >= view.below - 3 && mh <= Math.min(view.cut, view.roof)) : segments
+    distances.fill(limit ** 2)
+    for (const { u, v, endU, endV } of local.length ? local : segments) {
+      const du = endU - u, dv = endV - v, lengthSquared = du * du + dv * dv
+      // Beyond the expanded segment bounds every distance is already clamped.
+      const x0 = Math.max(0, Math.ceil((Math.min(u, endU) - limit - u0) / cell - 0.5))
+      const x1 = Math.min(w - 1, Math.floor((Math.max(u, endU) + limit - u0) / cell - 0.5))
+      const z0 = Math.max(0, Math.ceil((Math.min(v, endV) - limit - v0) / cell - 0.5))
+      const z1 = Math.min(h - 1, Math.floor((Math.max(v, endV) + limit - v0) / cell - 0.5))
+      for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+        const dx = u0 + (x + 0.5) * cell - u, dz = v0 + (z + 0.5) * cell - v
+        const t = lengthSquared ? Math.max(0, Math.min(1, (dx * du + dz * dv) / lengthSquared)) : 0
+        const squared = (dx - t * du) ** 2 + (dz - t * dv) ** 2, i = z * w + x
+        if (squared < distances[i]!) distances[i] = squared
+      }
+    }
+    distances.forEach((squared, i) => { data[bit * w * h + i] = Math.round(Math.sqrt(squared)) })
+  })
+  return { header: { u0, v0, w, h, cell, views: views.length }, data }
 }
 
 const cellKey = (col: number, row: number): number => row * CELLS + col
@@ -170,6 +240,7 @@ export function computeGroundOrphans(
   route: Pick<PrecomputedRoute, 'top' | 'floors'>,
   carried: readonly V[],
   lowest: ReadonlyMap<number, number> = new Map(),
+  spotlight?: Spotlight,
 ): Record<string, number[]> {
   if (!blocks.length) return {}
   const n = blocks.length * BLOCK_CELLS
@@ -194,11 +265,19 @@ export function computeGroundOrphans(
   viewsOf(route).forEach((view, bit) => {
     const { find, join } = createUnionFind(n)
     const survives = new Uint8Array(n)
+    const grid = spotlight?.header
     blocks.forEach(({ col, row }, i) => {
       for (let r = 0; r < WIDTH; r++) for (let c = 0; c < WIDTH; c++) {
         const id = i * BLOCK_CELLS + r * WIDTH + c
-        const inBox = inside(view, (col * WIDTH + c + 0.5) * STEP, (row * WIDTH + r + 0.5) * STEP)
-        if (min[id]! <= (inBox ? Math.min(view.cut, view.roof) : view.cut) &&
+        const u = (col * WIDTH + c + 0.5) * STEP, v = (row * WIDTH + r + 0.5) * STEP
+        const inBox = inside(view, u, v)
+        let cut = inBox ? Math.min(view.cut, view.roof) : view.cut
+        if (spotlight && grid) {
+          const x = Math.floor((u - grid.u0) / grid.cell), z = Math.floor((v - grid.v0) / grid.cell)
+          const distance = spotlight.data[(bit * grid.h + z) * grid.w + x]!
+          cut += Math.max(0, distance - 30) * 0.5
+        }
+        if (min[id]! <= cut &&
           (!bit || (inBox && max[id]! >= view.below))) survives[id] = 1
       }
     })
@@ -269,24 +348,36 @@ export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, c
   const dungeon = placed(dir, map).filter((b) => b.kind === 2)
   const floating = floatingOf(dir, map)
   const byFile = new Map<string, Map<number, number>>()
-  const large: (LargeComponent & { file: string; total: number })[] = []
-  for (const b of dungeon) {
-    const result = computeBuildingOrphans(b, route, carried, floating[b.file])
+  const hoverByFile = new Map<string, Map<number, number>>()
+  const merge = (files: typeof byFile, file: string, result: BuildingMask): void => {
     const masks = new Map(result.tris.map((t, i) => [t, result.masks[i]!]))
-    const previous = byFile.get(b.file)
+    const previous = files.get(file)
     // The viewer shares file masks across placements, so each placement must agree to hide a triangle.
     if (previous) for (const [t, mask] of previous) {
       const common = mask & (masks.get(t) ?? 0)
       if (common) previous.set(t, common)
       else previous.delete(t)
     }
-    else byFile.set(b.file, masks)
+    else files.set(file, masks)
+  }
+  const large: (LargeComponent & { file: string; total: number })[] = []
+  let surfaceAt: SurfaceAt | undefined
+  for (const b of dungeon) {
+    const result = computeBuildingOrphans(b, route, carried, floating[b.file], (u, v) =>
+      (surfaceAt ??= surfaces(dir, map).at)(u, v))
+    merge(byFile, b.file, result)
+    merge(hoverByFile, b.file, result.hover)
     for (const component of result.large) large.push({ ...component, file: b.file, total: b.idx.length / 3 })
   }
-  const buildings: Record<string, BuildingMask> = Object.fromEntries([...byFile].flatMap(([file, masks]) =>
+  const pack = (files: typeof byFile): Record<string, BuildingMask> => Object.fromEntries([...files].flatMap(([file, masks]) =>
     masks.size ? [[file, { tris: [...masks.keys()], masks: [...masks.values()] }]] : []))
+  const buildings = pack(byFile), hover = pack(hoverByFile)
   const blocks = readBlocks(join(dir, `i${map}`))
-  const ground = computeGroundOrphans(blocks, route, carried, blocks.length ? lowestFloors(dungeon) : undefined)
+  const lowest = blocks.length ? lowestFloors(dungeon) : undefined
+  const ground = computeGroundOrphans(blocks, route, carried, lowest)
+  const spotlight = computeSpotlight(blocks, route)
+  const countCells = (masks: typeof ground): number => Object.values(masks).reduce((n, pairs) => n + pairs.length / 2, 0)
+  const spotlightCells = spotlight ? countCells(computeGroundOrphans(blocks, route, carried, lowest, spotlight)) : null
   const warnings = new Map<string, { count: number; total: number; view: number }>()
   for (const { file, total, view, tris } of large) {
     const masks = byFile.get(file)!
@@ -294,27 +385,43 @@ export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, c
     if (count > total * 0.05 && count > (warnings.get(file)?.count ?? 0)) warnings.set(file, { count, total, view })
   }
   return {
-    buildings, ground,
+    buildings, hover, ground, spotlight,
     stats: {
       triangles: Object.values(buildings).reduce((n, mesh) => n + mesh.tris.length, 0),
-      cells: Object.values(ground).reduce((n, pairs) => n + pairs.length / 2, 0),
+      cells: countCells(ground), spotlightCells,
       warnings,
     },
   }
 }
 
 export function writeOrphans(mapDir: string, map: number, result: ReturnType<typeof bakeOrphans>): void {
-  for (const [file, data] of [['orphans.json', result.buildings], ['ground-orphans.json', result.ground]] as const) {
+  const atomic = (file: string, data: string | Buffer): void => {
     const path = join(mapDir, file), temp = `${path}.${process.pid}.tmp`
     try {
-      writeFileSync(temp, JSON.stringify(data))
+      writeFileSync(temp, data)
       renameSync(temp, path)
     } finally {
       rmSync(temp, { force: true })
     }
   }
-  const { triangles, cells, warnings } = result.stats
-  console.log(`map ${map} orphans: ${triangles} building triangles, ${cells} ground cells`)
+  atomic('orphans.json', JSON.stringify(result.buildings))
+  atomic('orphans-hover.json', JSON.stringify(result.hover))
+  atomic('ground-orphans.json', JSON.stringify(result.ground))
+  if (result.spotlight) {
+    const { header, data } = result.spotlight
+    const json = Buffer.from(JSON.stringify(header))
+    const offset = 4 + Math.ceil(json.length / 4) * 4
+    const buf = Buffer.alloc(offset + data.length)
+    buf.writeUInt32LE(json.length)
+    json.copy(buf, 4)
+    buf.set(data, offset)
+    atomic('spotlight.bin', deflateSync(buf))
+  } else {
+    rmSync(join(mapDir, 'spotlight.bin'), { force: true })
+  }
+  const { triangles, cells, spotlightCells, warnings } = result.stats
+  const spotlightCount = spotlightCells === null ? '' : ` (spotlight: ${spotlightCells})`
+  console.log(`map ${map} orphans: ${triangles} building triangles, ${cells} ground cells${spotlightCount}`)
   for (const [file, { count, total, view }] of warnings) {
     console.warn(`map ${map} ${file}: marked component covers ${count}/${total} triangles (view bit ${view}, over 5%)`)
   }

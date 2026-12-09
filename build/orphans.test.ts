@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { computeBuildingOrphans, computeGroundOrphans } from './orphans'
+import { computeBuildingOrphans, computeGroundOrphans, computeSpotlight } from './orphans'
+import type { PrecomputedRoute } from './router/types'
 import type { Placed, V } from './walls'
 
 const route = { top: 0 }
@@ -46,6 +47,19 @@ describe('building orphan masks', () => {
     expect(computeBuildingOrphans(bridge, withFloor, [[6, 42, 8]]).tris).toEqual([])
     expect(computeBuildingOrphans(bridge, withFloor, []).masks).toEqual([3, 3])
   })
+
+  it('marks a beam saved by W1 by a point below it and keeps a table with floor support', () => {
+    const piece = (y: number) => building([[4, y, 40], [9, y, 40], [4, y + 1, 44], [9, y + 1, 44]], [0, 1, 2, 1, 3, 2])
+    const surfaceAt = () => [0]
+    const beam = computeBuildingOrphans(piece(5), route, [[6, 42, 2.5]], [], surfaceAt)
+    expect(beam.tris).toEqual([])
+    expect(beam.hover).toEqual({ tris: [0, 3], masks: [1, 1] })
+    const table = computeBuildingOrphans(piece(0), route, [[6, 42, -2]], [], surfaceAt)
+    expect(table.tris).toEqual([])
+    expect(table.hover.tris).toEqual([])
+    expect(computeBuildingOrphans(piece(5), route, [[6, 42, 5]], [], surfaceAt).hover.tris).toEqual([])
+    expect(computeBuildingOrphans(piece(5), route, [], [], surfaceAt).hover.tris).toEqual([])
+  })
 })
 
 describe('ground orphan masks', () => {
@@ -73,5 +87,44 @@ describe('ground orphan masks', () => {
     const carried: V[] = [[125.5 * STEP, 3.5 * STEP, 0]]
     expect(computeGroundOrphans(blocks, route, carried)).toEqual({})
     expect(computeGroundOrphans(blocks.slice(1), route, carried)['0/0']).toHaveLength(64)
+  })
+
+  it('reconnects a ground island when spotlight lifts the cut over a ridge', () => {
+    const heights = new Int16Array(129 ** 2)
+    const kinds = new Uint8Array(128 ** 2).fill(0x80)
+    for (let r = 0; r <= 8; r++) heights.fill(20 * 4, r * 129 + 16, r * 129 + 25)
+    for (let r = 0; r < 8; r++) kinds.fill(0, r * 128, r * 128 + 48)
+    const blocks = [{ col: 0, row: 0, heights, kinds }]
+    const carried: V[] = [[2.5 * STEP, 3.5 * STEP, 0]]
+    const spotlight = {
+      header: { u0: 0, v0: 0, w: 67, h: 67, cell: 8, views: 1 },
+      data: new Uint8Array(67 ** 2).fill(50),
+    }
+    expect(computeGroundOrphans(blocks, route, carried)['0/0']).toHaveLength(24 * 8 * 2)
+    expect(computeGroundOrphans(blocks, route, carried, undefined, spotlight)).toEqual({})
+  })
+})
+
+describe('spotlight distance field', () => {
+  it('measures distance to the segment and filters by floor with an all-route fallback', () => {
+    const testRoute: PrecomputedRoute = {
+      version: 2, key: 'test', map: 0, source: 'test', top: 30, stops: [],
+      stats: { points: 4, gaps: 0, breaks: 0, wallCrossings: 0, buildMs: 0 },
+      variants: { test: { stopOrder: [], lines: [
+        { id: 'lower', side: false, at: [4, 4, 84, 4], h: [0, 0], cover: [], flags: [] },
+        { id: 'upper', side: false, at: [4, 44, 84, 44], h: [30, 30], cover: [], flags: [] },
+      ] } },
+      floors: [{ name: 'Test', floors: [{ name: 'Lower', lo: -1, hi: 1 }, { name: 'Empty', lo: 90, hi: 100 }] }],
+    }
+    const { header, data } = computeSpotlight([{ col: 0, row: 0 }], testRoute)!
+    expect(header).toEqual({ u0: 0, v0: 0, w: 67, h: 67, cell: 8, views: 3 })
+    const at = (view: number, x: number, z: number) => data[(view * header.h + z) * header.w + x]
+    expect(at(1, 5, 0)).toBe(0)
+    expect(at(1, 5, 5)).toBe(40)
+    expect(at(0, 5, 5)).toBe(0)
+    expect(at(2, 5, 5)).toBe(0)
+    expect(at(1, 15, 0)).toBe(40)
+    expect(at(1, 66, 66)).toBe(255)
+    expect(computeSpotlight([], testRoute)).toBeNull()
   })
 })
