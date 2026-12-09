@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { beforeAll, describe, expect, test } from 'vitest'
 import { surfaces, type Surfaces } from './geometry'
-import { crossings, walls } from './walls'
+import { crosses, crossings, wallIndex, walls } from './walls'
 import type { Spawn } from './spawns'
 import { SegFlag, type GuideFile, type PrecomputedRoute } from './router/types'
 import { buildNavHandle } from './router/navmesh'
@@ -149,7 +149,11 @@ test('Blackrock Depths keeps its stops and run endpoints', () => {
 
 const WALL_BASELINE: Record<number, number> = { 36: 0, 230: 0, 429: 0 }
 const GAP_BASELINE: Record<number, number> = { 36: 0, 230: 0, 429: 0 }
-describe('wall crossings, gaps and breaks stay at or under the baseline', () => {
+const CLEARANCE_HEIGHTS = [0.7, 1.1, 1.5] as const
+const MAX_STEP_DH = 2.0
+const MAX_SLOPE_DEG = 55
+
+describe('wall crossings, terrain clipping, gaps and breaks stay at or under the baseline', () => {
   test.each([36, 230, 429])('map %i', (map) => {
     const file = join(DATA, `i${map}`, 'route.json')
     const r = JSON.parse(readFileSync(file, 'utf8')) as PrecomputedRoute
@@ -158,7 +162,43 @@ describe('wall crossings, gaps and breaks stay at or under the baseline', () => 
     expect(r.stats.gaps).toBe(gaps)
     expect(gaps).toBeLessThanOrEqual(GAP_BASELINE[map]!)
     expect(r.stats.breaks).toBeLessThanOrEqual(GAP_BASELINE[map]!)
-    expect(crossings(lines, walls(DATA, map)).filter((c) => !c.gap).length).toBeLessThanOrEqual(WALL_BASELINE[map]!)
+
+    const tris = walls(DATA, map)
+    expect(crossings(lines, tris).filter((c) => !c.gap).length).toBeLessThanOrEqual(WALL_BASELINE[map]!)
+
+    // Multi-height ray check (waist 0.7 yd, torso 1.1 yd, chest 1.5 yd) + max vertical step & slope check
+    const idx = wallIndex(tris)
+    const surf = surfaces(DATA, map)
+    const waistHits: string[] = []
+    const steepHits: string[] = []
+    const unsupported: string[] = []
+    for (const l of lines) {
+      for (let k = 1; k < l.h.length; k++) {
+        const flag = l.flags[k - 1] ?? 0
+        if ((flag & SegFlag.Gap) !== 0) continue
+        const u0 = l.at[(k - 1) * 2]!, v0 = l.at[(k - 1) * 2 + 1]!, h0 = l.h[k - 1]!
+        const u1 = l.at[k * 2]!, v1 = l.at[k * 2 + 1]!, h1 = l.h[k]!
+        const d2 = Math.hypot(u1 - u0, v1 - v0), dh = Math.abs(h1 - h0)
+        const deg = Math.atan2(dh, Math.max(0.01, d2)) * 180 / Math.PI
+        if (dh > MAX_STEP_DH || (dh > 0.5 && deg > MAX_SLOPE_DEG)) {
+          steepHits.push(`${l.id}[${k}] (${u1},${v1},${h1}) dh=${dh.toFixed(1)} deg=${deg.toFixed(1)}`)
+        }
+        const near = idx.around(u0, v0, u1, v1)
+        for (const off of CLEARANCE_HEIGHTS) {
+          if (crosses([u0, h0 + off, v0], [u1, h1 + off, v1], near)) {
+            waistHits.push(`${l.id}[${k}] @+${off}yd (${u1},${v1},${h1})`)
+          }
+        }
+        if ((flag & SegFlag.Bridge) === 0) {
+          const mu = (u0 + u1) / 2, mv = (v0 + v1) / 2, mh = (h0 + h1) / 2
+          const onFloor = surf.at(mu, mv).some((z) => Math.abs(z - mh) <= 2.5)
+          if (!onFloor) unsupported.push(`${l.id}[${k}] mid (${mu.toFixed(1)},${mv.toFixed(1)},${mh.toFixed(1)})`)
+        }
+      }
+    }
+    expect(waistHits, `multi-height wall hits on map ${map}`).toEqual([])
+    expect(steepHits, `unwalkable slope/step jumps on map ${map}`).toEqual([])
+    expect(unsupported.length, `unsupported midpoints on map ${map}: ${unsupported.slice(0, 5).join(', ')}`).toBeLessThanOrEqual(Math.ceil(lines.reduce((n, l) => n + l.h.length, 0) * 0.01))
   }, 60000)
 })
 
