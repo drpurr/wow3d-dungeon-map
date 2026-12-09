@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dump": "tsx build/dump/index.ts",
     "extract": "tsx build/extract.ts",
     "routes": "tsx build/build-routes.ts",
     "report": "tsx build/report.ts",

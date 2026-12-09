@@ -186,6 +186,24 @@ function wallDistance(graph: PolyGraph, walls: Segment[][], id: number, u: numbe
   return Number.isFinite(best) ? Math.sqrt(best) : 0.5
 }
 
+/** 2D [minU, minV, maxU, maxV] bounds of a guide with generous margin so scenic out-of-bounds ADT tiles never overflow Detour's maxTiles. */
+function guideBounds(guide: GuideFile, margin = 200): [number, number, number, number] | undefined {
+  let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity
+  const add = (u: number, v: number): void => {
+    if (!Number.isFinite(u) || !Number.isFinite(v)) return
+    u0 = Math.min(u0, u); v0 = Math.min(v0, v); u1 = Math.max(u1, u); v1 = Math.max(v1, v)
+  }
+  for (const e of guide.entrances) add(e.u, e.v)
+  for (const s of guide.stops) add(s.u, s.v)
+  for (const l of guide.guides) for (const pt of l.points) add(pt[0], pt[1])
+  for (const p of guide.patches ?? []) {
+    if (p.kind === 'bridge') { add(p.a[0], p.a[2]); add(p.b[0], p.b[2]) }
+    else if (p.kind === 'jump') { add(p.from[0], p.from[2]); add(p.to[0], p.to[2]) }
+  }
+  if (!Number.isFinite(u0)) return undefined
+  return [Math.floor(u0 - margin), Math.floor(v0 - margin), Math.ceil(u1 + margin), Math.ceil(v1 + margin)]
+}
+
 export async function buildNavHandle(
   dir: string,
   map: number,
@@ -194,7 +212,8 @@ export async function buildNavHandle(
 ): Promise<NavHandle> {
   await (initialized ??= init())
   const bridgePatches: BridgePatch[] = guide.patches?.filter(p => p.kind === 'bridge') ?? []
-  const geom = loadNavGeometry(dir, map, { includeProps: opts?.includeProps ?? false, patches: bridgePatches, skipFloating: true })
+  const bounds = guideBounds(guide)
+  const geom = loadNavGeometry(dir, map, { includeProps: opts?.includeProps ?? false, patches: bridgePatches, skipFloating: true, bounds })
   if (!geom.indices.length) throw new Error(`No navigation geometry for map ${map}`)
   const cacheDir = opts?.cacheDir ?? CACHE_DIR
   const cacheFile = join(cacheDir, `i${map}-${geom.hash}-${CONFIG_HASH}.bin`)

@@ -9,7 +9,8 @@ import { buildNavHandle } from './router/navmesh'
 import type { Usable } from './objects'
 import { matchesEncounter } from '../src/encounters'
 
-const DATA = resolve(import.meta.dirname, '..', 'public', 'data'), MAP = 36
+const ROOT = resolve(import.meta.dirname, '..')
+const DATA = resolve(ROOT, process.env.SOURCE_DIR ?? 'public/data'), MAP = 36
 const TOL = 3
 let s: Surfaces, spawns: Spawn[], route: PrecomputedRoute
 const one = (name: string): Spawn => {
@@ -82,7 +83,7 @@ describe('B3 route heights', () => {
   test('each stop height matches a surface at the stop or nearby navmesh', async () => {
     const offSurface = route.stops.filter((st) => !s.at(st.u, st.v).some((h) => Math.abs(h - st.h) <= 0.5))
     if (!offSurface.length) return
-    const guide = JSON.parse(readFileSync(resolve(DATA, '../../data/guides/i36.json'), 'utf8')) as GuideFile
+    const guide = JSON.parse(readFileSync(resolve(ROOT, 'data/guides/i36.json'), 'utf8')) as GuideFile
     const nav = await buildNavHandle(DATA, MAP, guide)
     try {
       for (const st of offSurface) {

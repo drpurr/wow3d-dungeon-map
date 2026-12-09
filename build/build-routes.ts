@@ -15,7 +15,7 @@ import { prebakeRoute } from './router/prebake'
 import { SegFlag, type PrecomputedRoute } from './router/types'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const DEFAULT_DATA = join(ROOT, 'public', 'data')
+const DEFAULT_DATA = resolve(ROOT, process.env.SOURCE_DIR ?? 'public/data')
 
 export interface BuildRouteResult {
   route: PrecomputedRoute

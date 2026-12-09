@@ -33,6 +33,12 @@ geometry.ts (meshes, ground, collision.bin, bridge patches) -> router/navmesh.ts
 - Route edits live in `data/guides/i<map>.json` (declarative points, stops, and bridge/jump/avoid patches — never raw vertex indices). Use `Alt+Click` or `?author=1` in the viewer to capture exact 3D `[u, v, h]` coordinates.
 - classic-db `dbscripts_on_go_*`: the target spawn guid is in `datalong` (`buddy_entry` is 0)
 
+## Delegation & Review Workflow
+
+- **Bug-squashing reviews (Claude):** Use `claude_task` (`mode: "research"`) for code reviews focused strictly on correctness bugs, math/geometry/binary-format edge cases, memory leaks, and regressions. Ignore style nitpicks. Keep each review scoped to 2–3 files (`effort: "low"` or `"medium"`) so it finishes cleanly.
+- **Parallel lower-level coding (Codex + Claude):** When work splits cleanly into independent modules on **disjoint files** (e.g., separate parsers, tests, or UI helpers), delegate lower-level implementation tasks in parallel across `codex_task` and `claude_task` with crisp file-level interfaces and acceptance criteria. Keep each task focused (1–2 files) to avoid timeouts.
+- **Judgment call:** Handle small glue edits, tight interactive debugging loops, and cross-cutting coordination directly when delegation would add unnecessary overhead or risk write collisions.
+
 ## 1. A route break, cliff climb or hole: check game objects first
 
 Use the `route-break` skill (`.claude/skills/route-break/SKILL.md`) before patching any of them. Never fix a guessed

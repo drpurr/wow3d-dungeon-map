@@ -42,7 +42,13 @@ export interface NavGeometry {
   triCount: number
 }
 
-type GeometryOptions = { includeProps?: boolean; patches?: BridgePatch[]; skipFloating?: boolean }
+type GeometryOptions = {
+  includeProps?: boolean
+  patches?: BridgePatch[]
+  skipFloating?: boolean
+  /** Optional 2D [minU, minV, maxU, maxV] crop for Recast navmesh (keeps triangles touching the box). */
+  bounds?: [number, number, number, number]
+}
 
 const json = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T
 const inflated = (path: string): Buffer => inflateSync(readFileSync(path))
@@ -205,12 +211,16 @@ export function surfaces(dir: string, map: number): Surfaces {
   }
 }
 
-function* terrainMeshes(mapDir: string) {
+function* terrainMeshes(mapDir: string, bounds?: [number, number, number, number]) {
   const dir = join(mapDir, 'heights')
   if (!existsSync(dir)) return
   for (const column of readdirSync(dir).filter((name) => /^-?\d+$/.test(name)).sort()) {
+    const col = Number(column)
+    if (bounds && ((col + 1) * BLOCK_YARDS < bounds[0] || col * BLOCK_YARDS > bounds[2])) continue
     for (const file of readdirSync(join(dir, column)).filter((name) => /^-?\d+\.bin$/.test(name)).sort()) {
-      const row = file.slice(0, -4), { heights, kinds } = terrain(mapDir, column, row)
+      const row = file.slice(0, -4), rNum = Number(row)
+      if (bounds && ((rNum + 1) * BLOCK_YARDS < bounds[1] || rNum * BLOCK_YARDS > bounds[3])) continue
+      const { heights, kinds } = terrain(mapDir, column, row)
       const points = new Float32Array(heights.length * 3), indices: number[] = []
       for (let r = 0; r < SIDE; r++) for (let c = 0; c < SIDE; c++) {
         const a = r * SIDE + c
@@ -280,8 +290,16 @@ function* props(dir: string, mapDir: string) {
 
 export function loadNavGeometry(dir: string, map: number, opts: GeometryOptions = {}): NavGeometry {
   const mapDir = join(dir, `i${map}`)
-  const { includeProps = false, patches = [], skipFloating = false } = opts
+  const { includeProps = false, patches = [], skipFloating = false, bounds } = opts
   const vertices: number[] = [], faces: number[] = [], lava: number[] = []
+  const inBounds = (points: Float32Array, a: number, b: number, c: number): boolean => {
+    if (!bounds) return true
+    const [u0, v0, u1, v1] = bounds
+    const au = points[a * 3]!, av = points[a * 3 + 2]!
+    const bu = points[b * 3]!, bv = points[b * 3 + 2]!
+    const cu = points[c * 3]!, cv = points[c * 3 + 2]!
+    return Math.max(au, bu, cu) >= u0 && Math.min(au, bu, cu) <= u1 && Math.max(av, bv, cv) >= v0 && Math.min(av, bv, cv) <= v1
+  }
   const add = (points: Float32Array, indices: Indices, mirrored = false): void => {
     if (indices.length % 3) throw new Error('Geometry indices must form triangles')
     const remap = new Int32Array(points.length / 3).fill(-1)
@@ -294,7 +312,9 @@ export function loadNavGeometry(dir: string, map: number, opts: GeometryOptions 
       return remap[i]!
     }
     for (let i = 0; i < indices.length; i += 3) {
-      const a = index(indices[i]!), b = index(indices[i + 1]!), c = index(indices[i + 2]!)
+      const ia = indices[i]!, ib = indices[i + 1]!, ic = indices[i + 2]!
+      if (!inBounds(points, ia, ib, ic)) continue
+      const a = index(ia), b = index(ib), c = index(ic)
       faces.push(a, mirrored ? c : b, mirrored ? b : c)
     }
   }
@@ -303,7 +323,7 @@ export function loadNavGeometry(dir: string, map: number, opts: GeometryOptions 
     add(b.points, b.solid, b.mirrored)
     for (const i of b.lava) lava.push(...point(b.points, i))
   }
-  for (const t of terrainMeshes(mapDir)) add(t.points, t.indices)
+  for (const t of terrainMeshes(mapDir, bounds)) add(t.points, t.indices)
   if (includeProps) for (const p of props(dir, mapDir)) add(p.points, p.indices, p.mirrored)
 
   const collision = join(mapDir, 'collision.bin')
@@ -338,7 +358,7 @@ export function loadNavGeometry(dir: string, map: number, opts: GeometryOptions 
     }
   }
   const hash = createHash('sha256').update(JSON.stringify([
-    map, includeProps, skipFloating, patches.map(({ kind, name, a, b, halfWidth }) => [kind, name, a, b, halfWidth]),
+    map, includeProps, skipFloating, bounds ?? null, patches.map(({ kind, name, a, b, halfWidth }) => [kind, name, a, b, halfWidth]),
     positions.length, indices.length, lavaTriangles.length,
   ]))
   for (const data of [positions, indices, lavaTriangles]) hash.update(Buffer.from(data.buffer))

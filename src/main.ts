@@ -9,7 +9,8 @@ import { createAuthorHelper } from './author'
 import { SegFlag, type PrecomputedLine, type PrecomputedRoute } from '../build/router/types'
 import type { Usable } from '../build/objects'
 
-const MAP = [230, 429].find((m) => String(m) === new URLSearchParams(location.search).get('map')) ?? 36
+const rawMap = Number(new URLSearchParams(location.search).get('map'))
+const MAP = Number.isInteger(rawMap) && rawMap > 0 ? rawMap : 36
 /** Extra hover notes for objects to use (objects.json), by object name. */
 const USE_NOTES: Record<string, string> = { 'The Shadowforge Lock': 'The closed doors bridge the road to General Angerforge' }
 const ROLE: Record<string, { color: string; label: string }> = { boss: { color: C.red, label: 'Boss' }, rare: { color: C.sapph, label: 'Rare' }, optional: { color: C.peach, label: 'Optional' }, objective: { color: C.yellow, label: 'Quest objective' } }
@@ -47,17 +48,36 @@ const FADE_MS = 250
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const wrap = $('wrap'), ui = $<HTMLCanvasElement>('ui'), tipEl = $('tip')
 const dungeon = $<HTMLSelectElement>('dungeon'), status = $('status')
+let title = `Map ${MAP}`
+const applyTitle = (name: string): void => {
+  title = name
+  $('dungeon-name').textContent = name
+  document.title = `${name} - route map`
+  if (status.textContent.startsWith('Loading ')) status.textContent = `Loading ${name}…`
+}
 dungeon.value = String(MAP)
-const title = dungeon.selectedOptions[0]!.text
-$('dungeon-name').textContent = title
-document.title = `${title} - route map`
-status.textContent = `Loading ${title}…`
+const initialTitle = dungeon.selectedOptions[0]?.text ?? `Map ${MAP}`
+applyTitle(initialTitle)
 dungeon.addEventListener('change', () => {
   const url = new URL(location.href)
   url.searchParams.set('map', dungeon.value)
   url.searchParams.delete('at')
   location.href = url.href
 })
+// Populate the dungeon picker from public/data/maps.json when present; falls back to static <option>s otherwise.
+void fetch(`${DATA}/maps.json`)
+  .then((r) => (r.ok ? (r.json() as Promise<{ maps?: { id: number; name: string }[] }>) : null))
+  .then((manifest) => {
+    const list = manifest?.maps?.filter((m) => Number.isInteger(m.id) && m.id > 0)
+    if (!list?.length) return
+    const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name))
+    if (!sorted.some((m) => m.id === MAP)) sorted.push({ id: MAP, name: initialTitle })
+    dungeon.replaceChildren(...sorted.map((m) => new Option(m.name, String(m.id))))
+    dungeon.value = String(MAP)
+    const chosen = dungeon.selectedOptions[0]?.text
+    if (chosen) applyTitle(chosen)
+  })
+  .catch(() => {})
 const ctx = ui.getContext('2d')!
 
 const json = async <T>(url: string): Promise<T> => {
