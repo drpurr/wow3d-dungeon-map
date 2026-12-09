@@ -5,6 +5,7 @@
   "scripts": {
     "dump": "tsx build/dump/index.ts",
     "extract": "tsx build/extract.ts",
+    "orphans": "tsx build/orphans.ts",
     "routes": "tsx build/build-routes.ts",
     "report": "tsx build/report.ts",
     "dev": "vite",

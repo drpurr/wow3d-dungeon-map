@@ -1,0 +1,340 @@
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { inflateSync } from 'node:zlib'
+import { HIDDEN_TEXTURES } from '../src/hidden'
+import { precomputedRoutePoints } from './build-routes'
+import type { PrecomputedRoute } from './router/types'
+import type { Spawn } from './spawns'
+import { createUnionFind } from './union-find'
+import { floatingOf, placed, type Placed, type V } from './walls'
+
+const ROOF = 8, MIN_VERTS = 4
+const WIDTH = 128, SIDE = WIDTH + 1, BLOCK_CELLS = WIDTH * WIDTH
+const BLOCK_YARDS = 533.333333, STEP = BLOCK_YARDS / WIDTH, CELLS = 64 * WIDTH
+const HOLE = 0x80, TUNNEL_ROOF = 6, MIN_CELLS = 64
+
+type View = { cut: number; roof: number; below: number; box: [number, number, number, number] }
+type BuildingMask = { tris: number[]; masks: number[] }
+type LargeComponent = { view: number; tris: number[] }
+type GroundBlock = { col: number; row: number; heights: Int16Array; kinds?: Uint8Array }
+
+function viewsOf(route: Pick<PrecomputedRoute, 'top' | 'floors'>): View[] {
+  const cut = Math.ceil(route.top + 12)
+  const whole: View['box'] = [-1e9, -1e9, 1e9, 1e9]
+  const floors = (route.floors ?? []).flatMap((area) => area.floors.map((f): View => ({
+    cut, roof: (f.hi ?? Infinity) + ROOF, below: (f.lo ?? -Infinity) - 1, box: area.box ?? whole,
+  })))
+  return [{ cut, roof: Infinity, below: -Infinity, box: whole }, ...floors.slice(0, 23)]
+}
+
+function inside(view: View, u: number, v: number): boolean {
+  const [u0, v0, u1, v1] = view.box
+  return u >= u0 && u <= u1 && v >= v0 && v <= v1
+}
+
+function carriedInView(carried: readonly V[], view: View, bit: number): V[] {
+  return carried.filter(([u, v, h]) => {
+    const inBox = inside(view, u, v)
+    return h <= (inBox ? Math.min(view.cut, view.roof) : view.cut) && (!bit || (inBox && h >= view.below - 3))
+  })
+}
+
+/** Mesh vertices are [u, h, v]. Carried points are [u, v, h]. */
+export function computeBuildingOrphans(
+  b: Placed,
+  route: Pick<PrecomputedRoute, 'top' | 'floors'>,
+  carried: readonly V[],
+  floating: readonly number[] = [],
+): BuildingMask & { large: LargeComponent[] } {
+  const excluded = new Set(floating)
+  const eligible: number[] = []
+  const points: V[] = [], seams: string[] = []
+  if (b.kind === 2) for (const d of b.draws) {
+    if (d.ceiling || d.liquid) continue
+    for (let t = d.start; t < d.start + d.count; t += 3) {
+      if (excluded.has(t) || HIDDEN_TEXTURES.has(b.texture(d, t))) continue
+      eligible.push(t)
+      for (let j = t; j < t + 3; j++) {
+        const i = b.idx[j]!
+        if (points[i]) continue
+        points[i] = b.at(i)
+        seams[i] = points[i]!.map((x) => Math.round(x * 4)).join()
+      }
+    }
+  }
+  const masks = new Uint32Array(b.idx.length / 3), large: LargeComponent[] = []
+  if (!eligible.length) return { tris: [], masks: [], large }
+
+  viewsOf(route).forEach((view, bit) => {
+    const { find, join } = createUnionFind(b.n)
+    const visible = new Uint8Array(b.n)
+    points.forEach(([u, h, v], i) => {
+      if (h <= (inside(view, u, v) ? Math.min(view.cut, view.roof) : view.cut)) visible[i] = 1
+    })
+    const anchors = new Int32Array(eligible.length).fill(-1)
+    eligible.forEach((t, k) => {
+      for (let j = t; j < t + 3; j++) {
+        const i = b.idx[j]!
+        if (!visible[i]) continue
+        visible[i] = 2
+        if (anchors[k] === -1) anchors[k] = i
+        else join(anchors[k]!, i)
+      }
+    })
+    const seen = new Map<string, number>()
+    for (let i = 0; i < b.n; i++) {
+      if (visible[i] !== 2) continue
+      const key = seams[i]!, other = seen.get(key)
+      if (other === undefined) seen.set(key, i)
+      else join(i, other)
+    }
+    type Component = { verts: number; lo: V; hi: V; tris: number[] }
+    const components = new Map<number, Component>()
+    let shell: Component | undefined
+    for (let i = 0; i < b.n; i++) {
+      if (visible[i] !== 2) continue
+      const root = find(i), p = points[i]!
+      let part = components.get(root)
+      if (!part) components.set(root, part = { verts: 0, lo: [...p], hi: [...p], tris: [] })
+      part.verts++
+      for (const axis of [0, 1, 2] as const) {
+        part.lo[axis] = Math.min(part.lo[axis], p[axis])
+        part.hi[axis] = Math.max(part.hi[axis], p[axis])
+      }
+    }
+    for (const part of components.values()) {
+      if (!shell || part.verts > shell.verts) shell = part
+    }
+    const support = carriedInView(carried, view, bit)
+    const orphans = new Map<number, Component>()
+    for (const [root, part] of components) {
+      if (part === shell || part.verts < MIN_VERTS) continue
+      const { lo, hi } = part
+      if (support.some(([u, v, h]) =>
+        u >= lo[0] - 2 && u <= hi[0] + 2 && v >= lo[2] - 2 && v <= hi[2] + 2 &&
+        h >= lo[1] - 3 && h <= hi[1] + 4)) continue
+      orphans.set(root, part)
+    }
+    anchors.forEach((anchor, k) => {
+      if (anchor < 0) return
+      const part = orphans.get(find(anchor))
+      if (!part) return
+      const t = eligible[k]!
+      masks[t / 3]! |= 1 << bit
+      part.tris.push(t)
+    })
+    for (const { tris } of orphans.values()) {
+      if (tris.length > masks.length * 0.05) large.push({ view: bit, tris })
+    }
+  })
+  const out: BuildingMask = { tris: [], masks: [] }
+  masks.forEach((mask, i) => {
+    if (mask) { out.tris.push(i * 3); out.masks.push(mask) }
+  })
+  return { ...out, large }
+}
+
+const cellKey = (col: number, row: number): number => row * CELLS + col
+
+/** Rasterize walkable building triangles with the viewer's vertex and cell-center samples. */
+function lowestFloors(buildings: Placed[]): Map<number, number> {
+  const out = new Map<number, number>()
+  const put = (col: number, row: number, h: number): void => {
+    const key = cellKey(col, row)
+    if (h < (out.get(key) ?? Infinity)) out.set(key, h)
+  }
+  for (const b of buildings) for (const d of b.draws) {
+    if (d.ceiling || d.liquid) continue
+    for (let t = d.start; t < d.start + d.count; t += 3) {
+      const a = b.at(b.idx[t]!), p = b.at(b.idx[t + 1]!), q = b.at(b.idx[t + 2]!)
+      const [x, y, z] = [p[0] - a[0], p[1] - a[1], p[2] - a[2]]
+      const [u, h, v] = [q[0] - a[0], q[1] - a[1], q[2] - a[2]]
+      const ny = z * u - x * v
+      if (Math.abs(ny) < 1e-9 || Math.abs(ny) < 0.5 * Math.hypot(y * v - z * h, ny, x * h - y * u)) continue
+      for (const [px, py, pz] of [a, p, q]) put(Math.floor(px / STEP), Math.floor(pz / STEP), py)
+      const c0 = Math.floor(Math.min(a[0], p[0], q[0]) / STEP), c1 = Math.floor(Math.max(a[0], p[0], q[0]) / STEP)
+      const r0 = Math.floor(Math.min(a[2], p[2], q[2]) / STEP), r1 = Math.floor(Math.max(a[2], p[2], q[2]) / STEP)
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+        const dx = (c + 0.5) * STEP - a[0], dz = (r + 0.5) * STEP - a[2]
+        const l1 = (dz * u - dx * v) / ny, l2 = (z * dx - x * dz) / ny
+        if (l1 >= 0 && l2 >= 0 && l1 + l2 <= 1) put(c, r, a[1] + l1 * y + l2 * h)
+      }
+    }
+  }
+  return out
+}
+
+export function computeGroundOrphans(
+  blocks: readonly GroundBlock[],
+  route: Pick<PrecomputedRoute, 'top' | 'floors'>,
+  carried: readonly V[],
+  lowest: ReadonlyMap<number, number> = new Map(),
+): Record<string, number[]> {
+  if (!blocks.length) return {}
+  const n = blocks.length * BLOCK_CELLS
+  const offsets = new Map(blocks.map(({ col, row }, i) => [`${col}/${row}`, i * BLOCK_CELLS]))
+  const min = new Float32Array(n).fill(Infinity), max = new Float32Array(n)
+  blocks.forEach(({ col, row, heights, kinds }, i) => {
+    for (let r = 0; r < WIDTH; r++) for (let c = 0; c < WIDTH; c++) {
+      const cell = r * WIDTH + c
+      if ((kinds?.[cell] ?? 0) & HOLE) continue
+      const a = r * SIDE + c
+      const raw = [heights[a]!, heights[a + 1]!, heights[a + SIDE]!, heights[a + SIDE + 1]!]
+      if (raw.includes(-32768)) continue
+      const low = Math.min(...raw) / 4
+      const floor = lowest.get(cellKey(col * WIDTH + c, row * WIDTH + r))
+      if (floor !== undefined && low > floor + TUNNEL_ROOF) continue
+      min[i * BLOCK_CELLS + cell] = low
+      max[i * BLOCK_CELLS + cell] = Math.max(...raw) / 4
+    }
+  })
+
+  const masks = new Uint32Array(n)
+  viewsOf(route).forEach((view, bit) => {
+    const { find, join } = createUnionFind(n)
+    const survives = new Uint8Array(n)
+    blocks.forEach(({ col, row }, i) => {
+      for (let r = 0; r < WIDTH; r++) for (let c = 0; c < WIDTH; c++) {
+        const id = i * BLOCK_CELLS + r * WIDTH + c
+        const inBox = inside(view, (col * WIDTH + c + 0.5) * STEP, (row * WIDTH + r + 0.5) * STEP)
+        if (min[id]! <= (inBox ? Math.min(view.cut, view.roof) : view.cut) &&
+          (!bit || (inBox && max[id]! >= view.below))) survives[id] = 1
+      }
+    })
+    blocks.forEach(({ col, row }, i) => {
+      const left = offsets.get(`${col - 1}/${row}`), up = offsets.get(`${col}/${row - 1}`)
+      for (let r = 0; r < WIDTH; r++) for (let c = 0; c < WIDTH; c++) {
+        const id = i * BLOCK_CELLS + r * WIDTH + c
+        if (!survives[id]) continue
+        const west = c ? id - 1 : left === undefined ? -1 : left + r * WIDTH + WIDTH - 1
+        const north = r ? id - WIDTH : up === undefined ? -1 : up + BLOCK_CELLS - WIDTH + c
+        if (survives[west]) join(id, west)
+        if (survives[north]) join(id, north)
+      }
+    })
+    const sizes = new Uint32Array(n), supported = new Uint8Array(n)
+    survives.forEach((ok, id) => { if (ok) sizes[find(id)]!++ })
+    for (const [u, v] of carriedInView(carried, view, bit)) {
+      const x = u / STEP - 0.5, y = v / STEP - 0.5
+      for (let r = Math.ceil(y - 2); r <= Math.floor(y + 2); r++) for (let c = Math.ceil(x - 2); c <= Math.floor(x + 2); c++) {
+        if ((c - x) ** 2 + (r - y) ** 2 > 4) continue
+        const col = Math.floor(c / WIDTH), row = Math.floor(r / WIDTH)
+        const offset = offsets.get(`${col}/${row}`)
+        if (offset === undefined) continue
+        const id = offset + (r - row * WIDTH) * WIDTH + c - col * WIDTH
+        if (survives[id]) supported[find(id)] = 1
+      }
+    }
+    survives.forEach((ok, id) => {
+      if (!ok) return
+      const root = find(id)
+      if (sizes[root]! < MIN_CELLS || !supported[root]) masks[id]! |= 1 << bit
+    })
+  })
+  const ground: Record<string, number[]> = {}
+  blocks.forEach(({ col, row }, i) => {
+    const pairs: number[] = []
+    for (let k = 0; k < BLOCK_CELLS; k++) {
+      const mask = masks[i * BLOCK_CELLS + k]!
+      if (mask) pairs.push(k, mask)
+    }
+    if (pairs.length) ground[`${col}/${row}`] = pairs
+  })
+  return ground
+}
+
+function readBlocks(mapDir: string): GroundBlock[] {
+  const dir = join(mapDir, 'heights')
+  if (!existsSync(dir)) return []
+  const blocks: GroundBlock[] = []
+  for (const column of readdirSync(dir, { withFileTypes: true })) {
+    if (!column.isDirectory() || !/^\d+$/.test(column.name)) continue
+    for (const file of readdirSync(join(dir, column.name), { withFileTypes: true })) {
+      if (!file.isFile() || !/^\d+\.bin$/.test(file.name)) continue
+      const heights = inflateSync(readFileSync(join(dir, column.name, file.name)))
+      const levelsPath = join(mapDir, 'levels', '6', column.name, file.name)
+      const levels = existsSync(levelsPath) ? inflateSync(readFileSync(levelsPath)) : undefined
+      blocks.push({
+        col: Number(column.name), row: Number(file.name.slice(0, -4)),
+        heights: new Int16Array(heights.buffer, heights.byteOffset, SIDE * SIDE),
+        kinds: levels && new Uint8Array(levels.buffer, levels.byteOffset + SIDE * SIDE * 4, BLOCK_CELLS),
+      })
+    }
+  }
+  return blocks
+}
+
+export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, carried: V[]) {
+  const dungeon = placed(dir, map).filter((b) => b.kind === 2)
+  const floating = floatingOf(dir, map)
+  const byFile = new Map<string, Map<number, number>>()
+  const large: (LargeComponent & { file: string; total: number })[] = []
+  for (const b of dungeon) {
+    const result = computeBuildingOrphans(b, route, carried, floating[b.file])
+    const masks = new Map(result.tris.map((t, i) => [t, result.masks[i]!]))
+    const previous = byFile.get(b.file)
+    // The viewer shares file masks across placements, so each placement must agree to hide a triangle.
+    if (previous) for (const [t, mask] of previous) {
+      const common = mask & (masks.get(t) ?? 0)
+      if (common) previous.set(t, common)
+      else previous.delete(t)
+    }
+    else byFile.set(b.file, masks)
+    for (const component of result.large) large.push({ ...component, file: b.file, total: b.idx.length / 3 })
+  }
+  const buildings: Record<string, BuildingMask> = Object.fromEntries([...byFile].flatMap(([file, masks]) =>
+    masks.size ? [[file, { tris: [...masks.keys()], masks: [...masks.values()] }]] : []))
+  const blocks = readBlocks(join(dir, `i${map}`))
+  const ground = computeGroundOrphans(blocks, route, carried, blocks.length ? lowestFloors(dungeon) : undefined)
+  const warnings = new Map<string, { count: number; total: number; view: number }>()
+  for (const { file, total, view, tris } of large) {
+    const masks = byFile.get(file)!
+    const count = tris.filter((t) => (masks.get(t) ?? 0) & (1 << view)).length
+    if (count > total * 0.05 && count > (warnings.get(file)?.count ?? 0)) warnings.set(file, { count, total, view })
+  }
+  return {
+    buildings, ground,
+    stats: {
+      triangles: Object.values(buildings).reduce((n, mesh) => n + mesh.tris.length, 0),
+      cells: Object.values(ground).reduce((n, pairs) => n + pairs.length / 2, 0),
+      warnings,
+    },
+  }
+}
+
+export function writeOrphans(mapDir: string, map: number, result: ReturnType<typeof bakeOrphans>): void {
+  for (const [file, data] of [['orphans.json', result.buildings], ['ground-orphans.json', result.ground]] as const) {
+    const path = join(mapDir, file), temp = `${path}.${process.pid}.tmp`
+    try {
+      writeFileSync(temp, JSON.stringify(data))
+      renameSync(temp, path)
+    } finally {
+      rmSync(temp, { force: true })
+    }
+  }
+  const { triangles, cells, warnings } = result.stats
+  console.log(`map ${map} orphans: ${triangles} building triangles, ${cells} ground cells`)
+  for (const [file, { count, total, view }] of warnings) {
+    console.warn(`map ${map} ${file}: marked component covers ${count}/${total} triangles (view bit ${view}, over 5%)`)
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]!).href) {
+  const dir = 'public/data'
+  const ask = process.env.MAP ?? '36'
+  const maps = ask === 'all'
+    ? readdirSync(dir).flatMap((name) => /^i\d+$/.test(name) && existsSync(join(dir, name, 'buildings.json')) ? [Number(name.slice(1))] : [])
+    : ask.split(',').map(Number)
+  if (!maps.length || maps.some((map) => !Number.isSafeInteger(map) || map <= 0)) {
+    throw new Error('MAP must be a positive integer, comma-separated list or all')
+  }
+  for (const map of maps) {
+    const mapDir = join(dir, `i${map}`)
+    const route = JSON.parse(readFileSync(join(mapDir, 'route.json'), 'utf8')) as PrecomputedRoute
+    const spawns = JSON.parse(readFileSync(join(mapDir, 'spawns.json'), 'utf8')) as Spawn[]
+    const carried: V[] = [...precomputedRoutePoints(route), ...route.stops.map((s): V => [s.u, s.v, s.h]),
+      ...spawns.map((s): V => [s.u, s.v, s.z])]
+    writeOrphans(mapDir, map, bakeOrphans(dir, map, route, carried))
+  }
+}

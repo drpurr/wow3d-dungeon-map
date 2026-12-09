@@ -1,6 +1,7 @@
 // Building pieces that float over the route: parts of the mesh joined to nothing else (BRD's beams over the Magmus
 // hall, the ring over the prison) that hide the way under them. Left out of the view and the wall test.
 import { HIDDEN_TEXTURES } from '../src/hidden'
+import { createUnionFind } from './union-find'
 import { placed, type V } from './walls'
 
 /** A piece must clear the route under it by this many yards, and nothing may stand within CARRY over or on it. */
@@ -18,16 +19,7 @@ export function floating(dir: string, map: number, route: V[], carried: V[]): Pi
   const out: Piece[] = []
   for (const b of placed(dir, map)) {
     if (b.kind !== 2) continue // shortcut: only dungeon buildings (placed once each); a repeated prop building is not split
-    const par = Int32Array.from({ length: b.n }, (_, i) => i)
-    const find = (a: number): number => {
-      while (par[a] !== a) a = par[a] = par[par[a]!]!
-      return a
-    }
-    const join = (a: number, c: number): void => {
-      a = find(a)
-      c = find(c)
-      if (a !== c) par[a] = c
-    }
+    const { find, join } = createUnionFind(b.n)
     const used = new Uint8Array(b.n), tris: number[] = []
     for (const d of b.draws) {
       if (d.ceiling || d.liquid) continue

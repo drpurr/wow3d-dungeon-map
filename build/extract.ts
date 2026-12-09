@@ -6,6 +6,7 @@ import { checkAssets } from './assets'
 import { buildDungeonRoute, precomputedRoutePoints } from './build-routes'
 import { floating } from './floating'
 import { loadObjects } from './objects'
+import { bakeOrphans, writeOrphans } from './orphans'
 import { loadSpawns } from './spawns'
 import { importObjCollision, importWmoCollision, writeCol1, type Placement } from './dump-collision'
 import type { V } from './walls'
@@ -66,6 +67,7 @@ for (const map of maps) {
   atomic(join(mapDir, 'floating.json'), JSON.stringify(Object.fromEntries([...new Set(pieces.map((x) => x.file))]
     .map((f) => [f, pieces.filter((x) => x.file === f).flatMap((x) => x.tris).sort((a, b) => a - b)]))))
   console.log(`floating pieces over the route, left out: ${pieces.length}`)
+  writeOrphans(mapDir, map, bakeOrphans(SOURCE, map, route, carried))
 
   const report = checkAssets(SOURCE, map)
   atomic(join(mapDir, 'export-report.json'), JSON.stringify({ map, source: SOURCE, spawnStats: stats, routeStats: s, ...report }, null, 1))

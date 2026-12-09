@@ -123,7 +123,7 @@ async function material(paint: (p: Paint) => THREE.Material, look: Look | null, 
 
 interface Built { geometry: THREE.BufferGeometry; draws: Draw[] }
 /** One building file as geometry with a group per kept draw, ceilings left out. */
-async function building(file: string, cut: Set<number>): Promise<Built> {
+async function building(file: string, cut: Set<number>, orphanData?: { tris: number[]; masks: number[] }): Promise<Built> {
   const b = await inflated(`${DATA}/buildings/${file}.bin`)
   const [h, at] = head<BuildingHead>(b)
   const n = h.vertices
@@ -135,15 +135,46 @@ async function building(file: string, cut: Set<number>): Promise<Built> {
   const iAt = at + n * 32 + Math.ceil(n / 4) * 4
   const all = n < 65536 ? new Uint16Array(b, iAt, h.indices) : new Uint32Array(b, iAt, h.indices)
   const kept: number[] = [], draws: Draw[] = []
+  const maskOf = new Map<number, number>()
+  orphanData?.tris.forEach((t, k) => maskOf.set(t, orphanData.masks[k]!))
+  // one mask per vertex (a GLSL1 varying would blend masks): a vertex shared by two masks is cloned
+  const own = new Float32Array(n), seen = new Uint8Array(n), clones = new Map<string, number>(), extra: number[] = [], extraMask: number[] = []
+  const pick = (v: number, m: number): number => {
+    if (!seen[v]) { seen[v] = 1; own[v] = m; return v }
+    if (own[v] === m) return v
+    const key = `${v}:${m}`
+    let c = clones.get(key)
+    if (c === undefined) { c = n + extra.length; clones.set(key, c); extra.push(v); extraMask.push(m) }
+    return c
+  }
   const hide = hideTextures()
   const layer = new Uint8Array(b, at + n * 32, n), hidden = (d: Draw, i: number): boolean => hide && HIDDEN_TEXTURES.has(d.textures[layer[all[i]!]!] ?? d.textures[0]!)
   for (const d of h.draws) {
     if (d.ceiling) continue
     const from = kept.length
-    for (let i = d.start; i < d.start + d.count; i += 3) if (!cut.has(i) && !hidden(d, i)) kept.push(all[i]!, all[i + 1]!, all[i + 2]!)
+    for (let i = d.start; i < d.start + d.count; i += 3) if (!cut.has(i) && !hidden(d, i)) {
+      const m = maskOf.get(i) ?? 0
+      kept.push(pick(all[i]!, m), pick(all[i + 1]!, m), pick(all[i + 2]!, m))
+    }
     g.addGroup(from, kept.length - from, draws.length)
     draws.push(d)
   }
+  const orphan = new Float32Array(n + extra.length)
+  orphan.set(own)
+  if (extra.length) {
+    const grow = <T extends Float32Array | Uint8Array>(src: T, size: number): T => {
+      const out = new (src.constructor as new (len: number) => T)((n + extra.length) * size)
+      out.set(src)
+      extra.forEach((v, k) => { for (let j = 0; j < size; j++) out[(n + k) * size + j] = src[v * size + j]! })
+      return out
+    }
+    for (const [name, size] of [['position', 3], ['uv', 2], ['normal', 3], ['layer', 1]] as const) {
+      const a = g.getAttribute(name) as THREE.BufferAttribute
+      g.setAttribute(name, new THREE.BufferAttribute(grow(a.array as Float32Array | Uint8Array, size), size))
+    }
+    extraMask.forEach((m, k) => (orphan[n + k] = m))
+  }
+  g.setAttribute('orphan', new THREE.BufferAttribute(orphan, 1))
   g.setIndex(kept)
   return { geometry: g, draws }
 }
@@ -189,11 +220,14 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   const list = await json<{ placed: [string, number, number, number, number, number, number][] }>(`${dir}/buildings.json`)
   // pieces floating over the route (build/floating.ts); older exports have no list
   const floating = await json<Record<string, number[]>>(`${dir}/floating.json`).catch(() => ({}) as Record<string, number[]>)
+  const orphans = await json<Record<string, { tris: number[]; masks: number[] }>>(`${dir}/orphans.json`).catch(() => ({}) as Record<string, { tris: number[]; masks: number[] }>)
+  const groundOrphans = await json<Record<string, number[]>>(`${dir}/ground-orphans.json`).catch(() => ({}) as Record<string, number[]>)
   const geoms = new Map<string, Promise<Built>>(), floors: { mesh: THREE.Mesh; liquid: boolean[] }[] = []
   await Promise.all(
     list.placed.map(async ([file, x, y, z, turn, scale, kind]) => {
-      if (!geoms.has(file)) geoms.set(file, building(file, new Set(kind === 2 ? floating[file] : [])))
-      const { geometry, draws } = await geoms.get(file)!
+      const gk = `${file}:${kind === 2 ? 1 : 0}`
+      if (!geoms.has(gk)) geoms.set(gk, building(file, new Set(kind === 2 ? floating[file] : []), kind === 2 ? orphans[file] : undefined))
+      const { geometry, draws } = await geoms.get(gk)!
       const mats = await Promise.all(draws.map((d) => (d.liquid ? liquid(paint, d.liquid) : material(paint, look, d.textures, d.kind, d.kind !== 'png', d.blend === 1, kind === 2))))
       const m = new THREE.Mesh(geometry, mats)
       m.position.set(x, y, z)
@@ -267,6 +301,39 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     g.setIndex(idx)
     g.computeVertexNormals()
+    const cellMask = new Map<number, number>(), gl = groundOrphans[`${column}/${row}`] ?? []
+    for (let k = 0; k + 1 < gl.length; k += 2) cellMask.set(gl[k]!, gl[k + 1]!)
+    const nor = g.getAttribute('normal').array as Float32Array
+    const vm = new Float32Array(n), vSet = new Uint8Array(n), xp: number[] = [], xm: number[] = [], xk = new Map<string, number>()
+    for (let t = 0; t < idx.length; t += 6) {
+      const a = idx[t]!, m = cellMask.get(Math.floor(a / SIDE) * (SIDE - 1) + (a % SIDE)) ?? 0
+      for (let j = t; j < t + 6; j++) {
+        const v = idx[j]!
+        if (!vSet[v]) { vSet[v] = 1; vm[v] = m }
+        else if (vm[v] !== m) {
+          const key = `${v}:${m}`
+          let c = xk.get(key)
+          if (c === undefined) { c = n + xp.length; xk.set(key, c); xp.push(v); xm.push(m) }
+          idx[j] = c
+        }
+      }
+    }
+    if (xp.length) {
+      const total = n + xp.length, grow = (src: Float32Array, size: number): Float32Array => {
+        const out = new Float32Array(total * size)
+        out.set(src)
+        xp.forEach((v, k) => { for (let j = 0; j < size; j++) out[(n + k) * size + j] = src[v * size + j]! })
+        return out
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(grow(pos, 3), 3))
+      g.setAttribute('uv', new THREE.BufferAttribute(grow(uv, 2), 2))
+      g.setAttribute('normal', new THREE.BufferAttribute(grow(nor, 3), 3))
+      g.setIndex(idx)
+      const full = new Float32Array(total)
+      full.set(vm)
+      xm.forEach((m, k) => (full[n + k] = m))
+      g.setAttribute('orphan', new THREE.BufferAttribute(full, 1))
+    } else g.setAttribute('orphan', new THREE.BufferAttribute(vm, 1))
     const own = pile && (await groundBlock(dir, column, row, pile).catch(() => null))
     ground.add(new THREE.Mesh(g, own ? paint({ texture: null, array: false, cutout: false, open: false, ground: own }) : await material(paint, null, [], 'none', false, false, false)))
     if (water && wet.length) ground.add(waterMesh(column, row, water, wet, paint))
