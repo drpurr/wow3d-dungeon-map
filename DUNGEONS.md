@@ -77,3 +77,42 @@ Each dungeon requires:
 | 3001 | Shapers' Terrace | `shapersterrace` | 2 | 11 | [ ] | [ ] | [ ] | [ ] | [i3001.json](data/guides/i3001.json) |
 | 3039 | Krol'dok | `kroldok` | 2 | 8 | [ ] | [ ] | [ ] | [ ] | [i3039.json](data/guides/i3039.json) |
 | 3065 | Hall of Thanes | `hallofthanes` | 1 | 4 | [ ] | [ ] | [ ] | [ ] | [i3065.json](data/guides/i3065.json) |
+
+
+## DUNGEON EVEL RANGES
+| Dungeon | Lower Level | Upper Level | Type |
+| --- | --- | --- | --- |
+| The Hall of Thanes | 13 | 18 | New |
+| Ragefire Chasm | 13 | 18 | Classic |
+| Ruins of Lordaeron | 15 | 20 | New |
+| Wailing Caverns | 15 | 25 | Classic |
+| The Deadmines | 18 | 23 | Classic |
+| Shadowfang Keep | 22 | 30 | Classic |
+| The Stockade | 22 | 30 | Classic |
+| Excavation Site: Wetlands | 24 | 29 | New |
+| Blackfathom Deeps | 24 | 32 | Classic |
+| City of Dalaran | 28 | 33 | New |
+| Scarlet Monastery: Graveyard | 28 | 38 | Classic |
+| Gnomeregan | 29 | 38 | Classic |
+| Scarlet Monastery: Library | 29 | 39 | Classic |
+| Razorfen Kraul | 30 | 40 | Classic |
+| Scarlet Monastery: Armory | 32 | 42 | Classic |
+| The Drowned City | 35 | 40 | New |
+| Scarlet Monastery: Cathedral | 35 | 45 | Classic |
+| Krol'dok Stronghold | 40 | 45 | New |
+| Razorfen Downs | 40 | 50 | Classic |
+| Uldaman | 42 | 52 | Classic |
+| Zul'Farrak | 44 | 54 | Classic |
+| Maraudon: Wicked Grotto | 45 | 53 | Classic |
+| Maraudon: Foulspore Cavern | 45 | 53 | Classic |
+| Maraudon: Earth Song Falls | 48 | 57 | Classic |
+| Alcaz Prison | 48 | 53 | New |
+| Temple of Atal'Hakkar (Sunken Temple) | 50 | 60 | Classic |
+| Blackrock Depths | 52 | 60 | Classic |
+| Blackmaw Hold | 55 | 60 | New |
+| Lower Blackrock Spire | 55 | 60 | Classic |
+| Shaper's Terrace | 58 | 60 | New |
+| Upper Blackrock Spire | 58 | 60 | Classic |
+| Dire Maul | 58 | 60 | Classic |
+| Scholomance | 58 | 60 | Classic |
+| Stratholme | 58 | 60 | Classic |

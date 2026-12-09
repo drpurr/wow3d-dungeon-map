@@ -35,6 +35,7 @@ Viewer controls: drag pans, wheel zooms at the cursor, right-drag (or shift-drag
 | `npm test` | Runs parser, geometry, navmesh, and route quality gate tests (wall crossings, multi-height terrain clipping, max slope/step, gaps, breaks, floor support). |
 | `npm run dev` | Starts Vite on localhost (`/` for viewer, `/debug.html` for bare height-colored check view). Reload after rebuilding `public/data/`. |
 | `npm run build` | Type-checks, bundles to `dist/`, checks route stroke styling against `DESIGN.md`, and verifies zero routing/WASM code ships in the browser bundle. |
+| `MAP=36\|guides\|all npm run dump` | Reads a local WoW: Forever install and writes `public/data/` geometry. See [docs/extraction.md](docs/extraction.md). The per-dungeon file tree is [docs/dungeon-asset-tree.md](docs/dungeon-asset-tree.md). |
 
 ### Options (environment variables)
 

@@ -7,7 +7,10 @@ From docs/postmortem.md (suggested changes 1 and 3).
 Data sources
 - Geometry: locally dumped WoW game files under `public/data/` (and optional raw WMO/OBJ collision under `.cache/dumps/i<map>/`). Build-time only, not redistributed. Zero Twinmap dependency.
 - Route guides: rough 2D/3D visual guides in `data/guides/i<map>.json` (derived from Forever Dungeon Routes, MIT, Checkov23).
-- Blackrock Depths key runs follow the quest and room order in the [Detention Block guide](https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic), stored declaratively as variants and patches in `data/guides/i230.json`.
+- Blackrock Depths key runs follow the quest and room order in the [Detention Block guide]
+- Enforce PRIVACY.MD or face the wrath of god.
+
+(https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic), stored declaratively as variants and patches in `data/guides/i230.json`.
 - Spawns: CMaNGOS classic-db, commit 04bc476 (GPL-3.0; contains Blizzard material). These WoW 1.12 records supply
   the reference markers. Record direct Forever observations in `docs/spawn-verification.md`.
 
@@ -34,9 +37,6 @@ geometry.ts (meshes, ground, collision.bin, bridge patches) -> router/navmesh.ts
 - classic-db `dbscripts_on_go_*`: the target spawn guid is in `datalong` (`buddy_entry` is 0)
 
 ## Delegation & Review Workflow
-
-- **Bug-squashing reviews (Claude):** Use `claude_task` (`mode: "research"`) for code reviews focused strictly on correctness bugs, math/geometry/binary-format edge cases, memory leaks, and regressions. Ignore style nitpicks. Keep each review scoped to 2–3 files (`effort: "low"` or `"medium"`) so it finishes cleanly.
-- **Parallel lower-level coding (Codex + Claude):** When work splits cleanly into independent modules on **disjoint files** (e.g., separate parsers, tests, or UI helpers), delegate lower-level implementation tasks in parallel across `codex_task` and `claude_task` with crisp file-level interfaces and acceptance criteria. Keep each task focused (1–2 files) to avoid timeouts.
 - **Judgment call:** Handle small glue edits, tight interactive debugging loops, and cross-cutting coordination directly when delegation would add unnecessary overhead or risk write collisions.
 
 ## 1. A route break, cliff climb or hole: check game objects first
