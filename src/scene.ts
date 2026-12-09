@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { HIDDEN_TEXTURES } from './hidden'
 
-const hideTextures = () => !(import.meta.env.DEV && localStorage.getItem('devHideTextures') === '0')
+const hideTextures = () => import.meta.env.DEV && localStorage.getItem('devHideTextures') === '1'
 
 export const DATA = './data'
 const COPY = 15

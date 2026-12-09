@@ -1,6 +1,6 @@
 # Slice cleanup plan: orphaned geometry and sliced terrain
 
-Status: proposed. Branch `slice-visuals`, nothing committed yet.
+Status: complete. Implemented on branch `slice-visuals` across Phases 1–5.
 
 ## Handoff
 
@@ -245,6 +245,17 @@ doc is updated with the results.
 4. Claude (`claude_task`, research mode) does a bug-only review of the diff.
 5. The user signs off on the dev server (`npm run dev`) by flipping each new toggle on the listed maps.
 6. Commit each phase on its own on `slice-visuals`. The message lists any gate number that rose, with the reason.
+
+## Results (Phases 1–5)
+
+- **Phase 1 (W5 + T3, `6dccc25`):** Added Sunken Temple vine textures (`128898`, `128899`) to `HIDDEN_TEXTURES` behind **Hide listed textures (dev)**, verified 0 remaining vine triangles at all four captured points, confirmed `!gl_FrontFacing` poché is ground-only, and hoisted `fwidth(w.y)` in `DIMMED` out of divergent control flow.
+- **Phase 2 (W1 + T2, `de6613a`):** Added shared `build/union-find.ts` and offline `build/orphans.ts` (`npm run orphans`) baking 24-bit per-view masks into `orphans.json` and `ground-orphans.json` across all 30 maps, with GLSL1 vertex cloning on mask conflict and live **Prune orphans (dev)** toggle.
+- **Phase 3 (W3 + T1, `a0b84bc`):** Added `orphans-hover.json` (hovering building pieces > 3 yd over walkable floors via `surfaces.at(u, v)`) and deflated 8-yd per-view 2D route distance field `spotlight.bin` (`DataArrayTexture` with `unpackAlignment = 1`), cutting T2 ground islands by 98.6% on Zul'Farrak (57,351 → 827) and 99.9% on Zul'Gurub (197,047 → 125).
+- **Phase 4 (W2 + T4, `b1e4129`):** Added `orphans-cutout.json` for hanging `blend === 1` cutouts with 1-yd walkable-floor railing protection (0 false removals on maps 36, 109, 209, 230, 309, 429) and `GROUND_VERTEX` terrain plateau caps with WMO footprint `noClamp` protection.
+- **Phase 5 (W4 + T5):**
+  - **W4 sweep (30 maps):** `floating.ts` at `MIN_VERTS=20, CLEAR=6` marks 87,187 tris vs 95,548 at `MIN_VERTS=4, CLEAR=3`. W1 (`orphans.json` bit 0) covers 96.3% (84,944 / 88,252) of `floating.json`, leaving 3,520 tris below `topCut` (including 630 in Deadmines and 68 in Dire Maul). Decision: **keep `floating.json`** at `MIN_VERTS=20, CLEAR=6` so `build/walls.ts` and `build/gate.test.ts` remain decoupled from per-view masks and at 0 crossings.
+  - **T5 experiment:** Tested an opaque dark navy plane (`0x11111b`) at `below - 6` in Hidden mode behind **Base plane (dev)**. Decision gate: **deleted** the base plane code.
+  - **Final defaults:** **ON** for Slice polish, Prune orphans, Prune hovering pieces, Spotlight slice, Prune hanging cutouts, and Plateau caps; **OFF** for Hide listed textures (kept as a dev-only toggle). All `gate.test.ts` baselines unchanged (`0` breaks, `0` gaps, `0` wall crossings across maps 36, 230, 429; 48/48 tests passing).
 
 ## Open questions
 

@@ -611,7 +611,7 @@ let pruneOrphans = !import.meta.env.DEV || localStorage.getItem('devPruneOrphans
 let pruneHover = !import.meta.env.DEV || localStorage.getItem('devPruneHover') !== '0'
 let pruneCutout = !import.meta.env.DEV || localStorage.getItem('devPruneCutout') !== '0'
 let plateauCaps = !import.meta.env.DEV || localStorage.getItem('devPlateauCaps') !== '0'
-let spotlightOn =!import.meta.env.DEV || localStorage.getItem('devSpotlightSlice') !== '0'
+let spotlightOn = !import.meta.env.DEV || localStorage.getItem('devSpotlightSlice') !== '0'
 function draw(): void {
   place()
   // synthetic dev floors (and floor ids past the 23 mask bits) have no baked masks
@@ -1132,7 +1132,7 @@ if (import.meta.env.DEV) {
     uniforms.polish.value = on ? 1 : 0
     req()
   })
-  const hideTexOn = localStorage.getItem('devHideTextures') !== '0'
+  const hideTexOn = localStorage.getItem('devHideTextures') === '1'
   const hideTexToggle = document.createElement('label')
   hideTexToggle.className = 'check'
   hideTexToggle.innerHTML = `<input type="checkbox"${hideTexOn ? ' checked' : ''}><span>Hide listed textures (dev)</span>`
