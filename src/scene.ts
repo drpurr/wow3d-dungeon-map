@@ -3,6 +3,8 @@
 import * as THREE from 'three'
 import { HIDDEN_TEXTURES } from './hidden'
 
+const hideTextures = () => !(import.meta.env.DEV && localStorage.getItem('devHideTextures') === '0')
+
 export const DATA = './data'
 const COPY = 15
 /** A prop reaching this many yards over its origin spans floor to cave ceiling (Deadmines' 222-yard cove columns):
@@ -133,7 +135,8 @@ async function building(file: string, cut: Set<number>): Promise<Built> {
   const iAt = at + n * 32 + Math.ceil(n / 4) * 4
   const all = n < 65536 ? new Uint16Array(b, iAt, h.indices) : new Uint32Array(b, iAt, h.indices)
   const kept: number[] = [], draws: Draw[] = []
-  const layer = new Uint8Array(b, at + n * 32, n), hidden = (d: Draw, i: number): boolean => HIDDEN_TEXTURES.has(d.textures[layer[all[i]!]!] ?? d.textures[0]!)
+  const hide = hideTextures()
+  const layer = new Uint8Array(b, at + n * 32, n), hidden = (d: Draw, i: number): boolean => hide && HIDDEN_TEXTURES.has(d.textures[layer[all[i]!]!] ?? d.textures[0]!)
   for (const d of h.draws) {
     if (d.ceiling) continue
     const from = kept.length
@@ -166,7 +169,7 @@ async function propModel(file: number): Promise<{ top: number; tall: number; ski
     out.push([g, p])
   }
   const hangs = h.low < -HANGS && h.low + h.tall < HANGS
-  return { top: h.low + h.tall, tall: h.tall, skip: hangs || h.pieces.some((p) => HIDDEN_TEXTURES.has(p.texture)), parts: out }
+  return { top: h.low + h.tall, tall: h.tall, skip: hangs || (hideTextures() && h.pieces.some((p) => HIDDEN_TEXTURES.has(p.texture))), parts: out }
 }
 
 export interface Loaded {

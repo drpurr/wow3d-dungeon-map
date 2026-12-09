@@ -234,9 +234,9 @@ const SLICE_TOP = `if (polish > 0.5) {
   c *= mix(0.68, 1.0, smoothstep(0.0, 2.5, dTop));
   c = mix(vec3(0.067, 0.067, 0.106), c, smoothstep(fw * 0.6, fw * 2.2, dTop));
 }`
-const DIMMED = `bool outBox = !inBox(w.xz); float drop = below - w.y;
+const DIMMED = `bool outBox = !inBox(w.xz); float drop = below - w.y; float fwY = fwidth(w.y);
   if (polish > 0.5) {
-    if (!outBox && below > -1e8) c = mix(vec3(0.067, 0.067, 0.106), c, smoothstep(0.0, max(1e-3, fwidth(w.y) * 1.8), abs(drop)));
+    if (!outBox && below > -1e8) c = mix(vec3(0.067, 0.067, 0.106), c, smoothstep(0.0, max(1e-3, fwY * 1.8), abs(drop)));
     if (drop > 0.0 || outBox) {
       if (ghost <= 0.0) {
         if (outBox || drop > 5.5) discard;
@@ -1076,10 +1076,18 @@ if (import.meta.env.DEV) {
     uniforms.polish.value = on ? 1 : 0
     req()
   })
+  const hideTexOn = localStorage.getItem('devHideTextures') !== '0'
+  const hideTexToggle = document.createElement('label')
+  hideTexToggle.className = 'check'
+  hideTexToggle.innerHTML = `<input type="checkbox"${hideTexOn ? ' checked' : ''}><span>Hide listed textures (dev)</span>`
+  hideTexToggle.querySelector('input')!.addEventListener('change', (e) => {
+    localStorage.setItem('devHideTextures', (e.target as HTMLInputElement).checked ? '1' : '0')
+    location.reload()
+  })
   // dev only: tune the faded floors' strength live
   const row = document.createElement('label')
   row.innerHTML = `<span>Fade strength (dev): <output>${GHOST}</output></span><input type="range" min="0" max="1" step="0.05" value="${GHOST}">`
-  $('adjacent').parentElement!.after(toggle, polishToggle, row)
+  $('adjacent').parentElement!.after(toggle, polishToggle, hideTexToggle, row)
   row.querySelector('input')!.addEventListener('input', (e) => {
     GHOST = Number((e.target as HTMLInputElement).value)
     row.querySelector('output')!.textContent = String(GHOST)
