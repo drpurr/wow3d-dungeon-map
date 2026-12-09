@@ -1,4 +1,4 @@
-// Integration report on the real export (plan C3): spawn import, encounter coverage, spawns off the mesh, route gaps.
+// Integration report on the real export (plan C3): spawn import, overlay marker associations, spawn proximity to the mesh, route gaps.
 // Also writes docs/spawn-verification.md rows for what is not there yet (plan C5). Usage: README.md.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -20,11 +20,11 @@ console.log(`map ${MAP}: ${stats.rows} classic-db spawn rows, ${stats.joined} jo
 console.log(`  random entry: ${spawns.filter((x) => x.choices).length}, in a pool: ${stats.poolRows}, event-only: ${stats.eventRows}, hidden: ${stats.hidden}`)
 for (const x of spawns.filter((x) => x.unresolved)) console.log(`  UNRESOLVED guid ${x.guid} entry ${x.entry}`)
 
-console.log('\nencounter coverage (route stop -> classic-db spawns by name):')
+console.log('\noverlay marker associations (route stops matched to Classic reference spawns by name):')
 for (const st of route.stops) {
   const found = spawns.filter((x) => matchesEncounter(x.name, st.name))
   const desc = found.map((x) => `guid ${x.guid} ${Math.hypot(x.u - st.u, x.v - st.v).toFixed(0)}yd away, ${(x.z - st.h).toFixed(1)}yd ${x.z >= st.h ? 'up' : 'down'}${Math.hypot(x.u - st.u, x.v - st.v) > LINK ? ' (shown apart, linked)' : ''}`)
-  console.log(`  ${st.role.padEnd(8)} ${st.name.padEnd(18)} ${found.length === 0 ? 'NO SPAWN' : found.length === 1 ? '1 spawn ' : `${found.length} spawns`}  ${desc.join('; ')}`)
+  console.log(`  ${st.role.padEnd(8)} ${st.name.padEnd(18)} ${found.length === 0 ? 'no name match' : found.length === 1 ? '1 spawn ' : `${found.length} spawns`}  ${desc.join('; ')}`)
 }
 
 const off = spawns.filter((x) => {
@@ -95,25 +95,18 @@ for (const a of ['mine', 'foundry', 'ship/cove'])
     const c = p[0]!
     rows.push(`| pack of ${p.length}: ${[...new Set(p.map((x) => x.name))].join(', ')} | ${p.map((x) => x.guid).join(' ')} | ${c.x.toFixed(1)}, ${c.y.toFixed(1)}, ${c.z.toFixed(1)} | ${a} | | unverified | |`)
   }
-const apart = route.stops.flatMap((st) =>
-  spawns
-    .filter((x) => matchesEncounter(x.name, st.name) && (Math.hypot(x.u - st.u, x.v - st.v) > LINK || Math.abs(x.z - st.h) > ON))
-    .map((x) => `- ${st.name}: route stop and classic-db spawn ${Math.hypot(x.u - st.u, x.v - st.v).toFixed(0)} yd apart, spawn ${(x.z - st.h).toFixed(1)} yd ${x.z >= st.h ? 'higher' : 'lower'}; shown apart, linked.`),
-)
-const gapLines = route.lines.flatMap((l, i) => (l.gaps.length ? [`- Route line ${i}${l.side ? ' (side way)' : ''}: points ${l.gaps.join(', ')} have no walkable surface within climb reach; height interpolated, drawn as a gap.`] : []))
 const doc = join(ROOT, 'docs', 'spawn-verification.md')
 if (!existsSync(doc)) {
   writeFileSync(
     doc,
     `# Deadmines spawn verification (classic-db vs Forever)
 
-Spawn data is CMaNGOS classic-db (WoW 1.12, commit 04bc476). Nothing here is confirmed for Forever until a row has a
-Forever observation. Fill in "Forever observed" (x, y, z or "same spot", "missing", "different mob") and "Date", then
-set "Result" to match / mismatch. The viewer labels every spawn "Classic reference spawn" until its guid is marked
-verified in public/data/i36/spawns.json.
+This log compares CMaNGOS classic-db reference spawns (WoW 1.12, commit 04bc476) with direct observations in WoW:
+Forever. Routes and stop markers are visual guides. They provide no evidence of which mobs spawn or where.
 
-How positions are observed in game is not settled yet (Twinmap's live position, or UnitPosition, which is unverified
-inside instances).
+Record the observed mob, location, and date. Mark a match or mismatch only for details the observation supports.
+Pack coordinates identify a reference point for the group. Record individual observations when assessing individual
+spawns. The method for measuring mob coordinates in Forever instances is still open.
 
 | Encounter / pack | classic-db guid(s) | classic-db x, y, z | Area | Forever observed | Result | Date |
 |---|---|---|---|---|---|---|
@@ -123,9 +116,6 @@ ${rows.join('\n')}
 
 None recorded yet: no Forever observations so far.
 
-## Known route vs classic-db differences (from npm run report)
-
-${[...apart, ...gapLines].join('\n') || 'None.'}
 `,
   )
   console.log(`\nwrote ${doc} (${rows.length} rows)`)

@@ -1,15 +1,10 @@
 # dungeon-map
 
-A top-down 3D route viewer for The Deadmines (map 36) and Blackrock Depths (map 230) in WoW: Forever.
-The viewer shows the dungeon geometry, encounter stops, and Classic reference spawns. Runs on localhost only.
+A top-down 3D dungeon map viewer for  WoW: Forever with routes imported from Forever Dungeon Routes.
+The viewer shows dungeon geometry, route stops, and Classic reference spawns. Route lines and stops serve as visual guides.
 
 The data is extracted once from your own game install into static files under `public/data/`, then served by Vite.
 The page never reads the game.
-
-Status: milestone 1 gate passed (export, route heights, spawn provenance). The viewer (`index.html`, `src/main.ts`) is
-built from the Claude Design mockup and draws the buildings, props and ground with the game textures, and the water
-(the cove's levels and the mine building's own pool). Ground standing more than 6 yd over a dungeon floor at the same
-spot is left out (the rock over the tunnel into the cove). `debug.html` stays as a bare check page.
 
 Use the dungeon selector or open `/?map=230` for Blackrock Depths. Both dungeons can be exported into the same
 local data directory. Blackrock Depths includes a full clear, two legs for the Shadowforge Key, a follow-on leg to
@@ -24,7 +19,7 @@ Spawn points have their own boxes, and Simplify hides all three plus the side wa
 clicking a stop highlights the leg from the stop before it (or the entrance) and dims the dungeon outside it. Esc or a
 click on empty map clears it.
 A path drawn dashed and faint runs under an upper floor; it turns solid when Elevation cuts that floor away.
-Hovering a stop keeps its own level of the route bright and shows the lines to its reference spawns.
+Hovering a stop keeps its own level of the route bright and shows lines to Classic reference spawns matched by name.
 Props hides the doodads (chains, banners, cages, crates).
 Platform edges, wall tops and silhouettes get a dark outline (from the depth buffer); `?edges=0` turns it off.
 Route stretches, stops and mobs hidden behind walls from the current view draw faint (x-ray, from the depth buffer).
@@ -56,7 +51,7 @@ dropdown is provisional: areas come from map position (same split as `build/repo
 | Command | What it does | Time |
 |---|---|---|
 | `npm run extract` | Game files + classic-db -> `public/data/` (geometry, ground, route with heights, spawns). Fails on any missing asset. | ~5 s (first run also downloads the 13 MB classic-db dump) |
-| `npm run report` | Integration report: spawn joins, encounter coverage, spawns off the mesh, route gaps. Writes `docs/spawn-verification.md` if absent. | ~3 s |
+| `npm run report` | Reports Classic spawn import, overlay marker associations, mesh proximity, and route gaps. Creates the Deadmines observation log if absent. | ~3 s |
 | `npm test` | Parser tests and the gate tests on the real export (needs `npm run extract` first). | ~1 s |
 | `npm run dev` | Vite on localhost. Open `/` for the viewer, `/debug.html` for the check page. Restart it after an extract (Vite does not notice `public/data` being replaced). | |
 | `npm run build` | Type-check and build to `dist/`. | |
@@ -127,8 +122,9 @@ i230/                     same per-dungeon layout for Blackrock Depths, with no 
 - three.js: `x = u`, `y = height`, `z = v`. North is -z (up on screen in the top-down view).
 - Building and prop placements in Twinmap's output are already in these axes; a building turns round y by its `turn`.
 
-Checked by `build/gate.test.ts`: 8 classic-db boss spawns land within 0.1 yd of a mesh surface, the swapped transform
-does not, and `npm run report` finds all 207 Deadmines spawns within 3 yd of a surface.
+The coordinate transform test in `build/gate.test.ts` checks that 8 Classic reference boss markers land within
+0.1 yd of an exported mesh surface. The report measures the proximity of all Deadmines reference markers to the
+exported mesh.
 
 ## How the export is kept honest
 
@@ -148,8 +144,8 @@ does not, and `npm run report` finds all 207 Deadmines spawns within 3 yd of a s
 - Geometry: your own game files, via Twinmap (GPL-3.0). Build-time only, not redistributed.
 - Route: Forever Dungeon Routes (MIT, Checkov23), via Twinmap `shared/dungeon-routes.ts`.
 - Blackrock Depths key runs follow the quest and room order in the [Detention Block guide](https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic). Their connectors were traced against the exported floor mesh, using the Classic database location for the shrine.
-- Spawns: CMaNGOS classic-db, commit 04bc476 (GPL-3.0; contains Blizzard material). WoW 1.12 data: a reference for
-  Forever, not proof. Forever checks go in `docs/spawn-verification.md`.
+- Spawns: CMaNGOS classic-db, commit 04bc476 (GPL-3.0; contains Blizzard material). These WoW 1.12 records supply
+  the reference markers. Record direct Forever observations in `docs/spawn-verification.md`.
 
 Keep the site private: the output contains Blizzard assets.
 

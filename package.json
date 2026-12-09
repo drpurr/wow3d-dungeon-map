@@ -7,6 +7,7 @@
     "report": "tsx build/report.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "postbuild": "node --import tsx build/check-route-style.ts",
     "test": "vitest run"
   },
   "dependencies": {

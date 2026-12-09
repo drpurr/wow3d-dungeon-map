@@ -2,11 +2,11 @@
 
 ## Summary
 
-The viewer shows a dungeon's recommended route over its 3D model. It runs from an export (`npm run extract`) that
+The viewer draws a route overlay over the 3D dungeon model as a visual guide. It runs from an export (`npm run extract`) that
 joins three sources:
 
 - **Twinmap:** the dungeon buildings and terrain, plus the route itself.
-- **The CMaNGOS Classic DB:** spawns and game objects.
+- **The CMaNGOS Classic DB:** spawns and game objects. 
 - **A floor model (`build/floors.ts`):** gives every route point a height.
 
 In BRD (map 230) and Deadmines (map 36), the route is now:

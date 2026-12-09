@@ -1,12 +1,11 @@
 # Deadmines spawn verification (classic-db vs Forever)
 
-Spawn data is CMaNGOS classic-db (WoW 1.12, commit 04bc476). Nothing here is confirmed for Forever until a row has a
-Forever observation. Fill in "Forever observed" (x, y, z or "same spot", "missing", "different mob") and "Date", then
-set "Result" to match / mismatch. The viewer labels every spawn "Classic reference spawn" until its guid is marked
-verified in public/data/i36/spawns.json.
+This log compares CMaNGOS classic-db reference spawns (WoW 1.12, commit 04bc476) with direct observations in WoW:
+Forever. Routes and stop markers are visual guides. They provide no evidence of which mobs spawn or where.
 
-How positions are observed in game is not settled yet (Twinmap's live position, or UnitPosition, which is unverified
-inside instances).
+Record the observed mob, location, and date. Mark a match or mismatch only for details the observation supports.
+Pack coordinates identify a reference point for the group. Record individual observations when assessing individual
+spawns. The method for measuring mob coordinates in Forever instances is still open.
 
 | Encounter / pack | classic-db guid(s) | classic-db x, y, z | Area | Forever observed | Result | Date |
 |---|---|---|---|---|---|---|
@@ -31,9 +30,3 @@ inside instances).
 ## Forever mismatches
 
 None recorded yet: no Forever observations so far.
-
-## Known route vs classic-db differences (from npm run report)
-
-- Sneed's Shredder: route stop and classic-db spawn 24 yd apart, spawn 7.8 yd higher; shown apart, linked.
-- Route line 0: points 0, 1, 39, 40, 41 have no walkable surface within climb reach; height interpolated, drawn as a gap.
-- Route line 1: points 31 have no walkable surface within climb reach; height interpolated, drawn as a gap.

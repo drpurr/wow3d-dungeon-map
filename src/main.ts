@@ -4,11 +4,11 @@ import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { DATA, loadDungeon, squareKey, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
+import { C, drawRouteRun, routeSegmentStyle } from './route-style'
 import type { HeightedRoute, RouteLine } from '../build/route'
 import type { Usable } from '../build/objects'
 
 const MAP = [230, 429].find((m) => String(m) === new URLSearchParams(location.search).get('map')) ?? 36
-const C = { mantle: '#181825', crust: '#11111b', text: '#cdd6f4', sub0: '#a6adc8', o2: '#9399b2', lav: '#b4befe', sapph: '#74c7ec', yellow: '#f9e2af', peach: '#fab387', red: '#f38ba8', mauve: '#cba6f7', flamingo: '#f2cdcd' }
 /** Extra hover notes for objects to use (objects.json), by object name. */
 const USE_NOTES: Record<string, string> = { 'The Shadowforge Lock': 'The closed doors bridge the road to General Angerforge' }
 /** Debug labels at spots under investigation (map u, v, height), always drawn. Remove each once it is settled. */
@@ -508,10 +508,10 @@ function draw(): void {
         const mid = (l.h[k - 1]! + l.h[k]!) / 2, mu = (l.at[k * 2 - 2]! + l.at[k * 2]!) / 2, mv = (l.at[k * 2 - 1]! + l.at[k * 2 + 1]!) / 2
         if (!onDeck(mid, mu, mv)) return 'hidden'
         if (floorA(mid, mu, mv) < 1) return 'ghost'
-        if (l.lava?.includes(k)) return 'lava'
-        if (l.breaks?.includes(k) || l.gaps.includes(k) || l.gaps.includes(k - 1)) return 'gap'
-        if (l.side) return seen(k) ? 'side' : 'side-behind'
-        const base = MAP === 230 && (l.h[k - 1]! + l.h[k]!) / 2 < deck ? 'lower' : 'main', c = cover.get(l)
+        const base = routeSegmentStyle(l, k, MAP === 230 && mid < deck)
+        if (base === 'lava' || base === 'gap') return base
+        if (base === 'side') return seen(k) ? base : 'side-behind'
+        const c = cover.get(l)
         if ((c && c[k - 1]! <= cut && c[k]! <= cut) || crossing.get(l)?.has(k)) return `${base}-under`
         return seen(k) ? base : `${base}-behind`
       }
@@ -525,45 +525,12 @@ function draw(): void {
       }
     }
     for (const { s: style, points, h } of runs.sort((a, b) => a.h - b.h)) {
-      const under = style.endsWith('-under'), hid = style.endsWith('-behind'), s = style.replace(/-(under|behind)$/, '')
-      ctx.globalAlpha = focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25
-      if (under) ctx.globalAlpha *= 0.55
-      if (s === 'ghost') {
-        ctx.globalAlpha *= ghost
-        ctx.setLineDash([])
-        ctx.strokeStyle = C.mauve
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        points.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
-        ctx.stroke()
-        continue
-      }
-      if (hid) ctx.globalAlpha *= 0.35
-      ctx.beginPath()
-      points.forEach(([x, y], j) => {
-        j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
+      drawRouteRun(ctx, points, style, {
+        alpha: focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25,
+        ghost,
+        bold: state.floor >= 0 || state.area >= 0,
+        arrows: MAP === 230,
       })
-      if (s === 'main' || s === 'lower') {
-        ctx.setLineDash(under ? [5, 5] : hid ? [3, 5] : [])
-        const bold = state.floor >= 0 || state.area >= 0 ? 1.5 : 0
-        ctx.strokeStyle = C.crust
-        ctx.lineWidth = 7 + bold * 2
-        ctx.stroke()
-        ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
-        ctx.lineWidth = 3.5 + bold
-      } else if (s === 'side') {
-        ctx.globalAlpha *= 0.7
-        ctx.setLineDash([6, 5])
-        ctx.strokeStyle = C.lav
-        ctx.lineWidth = 2
-      } else {
-        ctx.setLineDash(s === 'lava' ? [2, 6] : [0.5, 6])
-        ctx.strokeStyle = s === 'lava' ? C.peach : C.o2
-        ctx.lineWidth = 2.5
-      }
-      ctx.stroke()
-      if (MAP === 230 && !under && !hid && (s === 'main' || s === 'lower' || s === 'side')) arrows(points)
-      ctx.globalAlpha = routeA
     }
     ctx.setLineDash([])
     ctx.globalAlpha = 1
@@ -764,25 +731,6 @@ function draw(): void {
     hits.push({ x, y, r: 12, pri: 3, id: m.name, tip: { title: m.name, color: C.yellow, line1: m.line1, line2: m.line2 } })
   }
   ctx.globalAlpha = 1
-}
-
-function arrows(points: [number, number][]): void {
-  ctx.setLineDash([])
-  ctx.fillStyle = ctx.strokeStyle
-  let next = 26
-  for (let i = 1; i < points.length; i++) {
-    const [x, y] = points[i - 1]!, [tx, ty] = points[i]!
-    const dx = tx - x, dy = ty - y, len = Math.hypot(dx, dy)
-    for (; next < len; next += 78) {
-      const ux = dx / len, uy = dy / len, a = x + ux * next, b = y + uy * next
-      ctx.beginPath()
-      ctx.moveTo(a + ux * 7, b + uy * 7)
-      ctx.lineTo(a - ux * 5 + uy * 4, b - uy * 5 - ux * 4)
-      ctx.lineTo(a - ux * 5 - uy * 4, b - uy * 5 + ux * 4)
-      ctx.fill()
-    }
-    next -= len
-  }
 }
 
 function icon(role: string, x: number, y: number, col: string): void {

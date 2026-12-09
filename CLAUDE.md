@@ -2,13 +2,24 @@
 
 From docs/postmortem.md (suggested changes 1 and 3).
 
+##  The Lord's Gospel
+
+Data sources
+- Geometry: your own game files, via Twinmap (GPL-3.0). Build-time only, not redistributed.
+- Route overlay: visual guides imported from Forever Dungeon Routes (MIT, Checkov23) via Twinmap
+  `shared/dungeon-routes.ts`.
+- Blackrock Depths key runs follow the quest and room order in the [Detention Block guide](https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic). Their connectors were traced against the exported floor mesh, using the Classic database location for the shrine.
+- Spawns: CMaNGOS classic-db, commit 04bc476 (GPL-3.0; contains Blizzard material). These WoW 1.12 records supply
+  the reference markers. Record direct Forever observations in `docs/spawn-verification.md`.
+
+
 ## Commands
 
-- `MAP=230|36 TWINMAP=.cache/twinmap npm run extract` - export a map into public/data, then `npm run report` to check it
+- `MAP=230|36 TWINMAP=.cache/twinmap npm run extract` - export a map into public/data, then `npm run report` for import and overlay diagnostics
 - `TWINMAP=.cache/twinmap npm test` - also needed by any script importing build/floors or build/route (dirty-checkout error otherwise)
 - `npm run build` - typecheck and bundle; `graphify update .` after code changes
 - `npx tsx <scratch>.mts` - one-off checks; import build modules by absolute path
-- Work on `testing`; "push it" = commit on testing, fast-forward master, `git push origin master`
+- Work on `testing`
 
 ## Pipeline
 
