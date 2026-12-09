@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "extract": "tsx build/extract.ts",
+    "routes": "tsx build/build-routes.ts",
     "report": "tsx build/report.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -16,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/three": "^0.187.0",
+    "recast-navigation": "^0.44.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

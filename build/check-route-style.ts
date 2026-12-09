@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { drawRouteRun, routeSegmentStyle } from '../src/route-style'
-import type { HeightedRoute } from './route'
+import { SegFlag, type PrecomputedRoute } from './router/types'
 
 const spec = readFileSync('DESIGN.md', 'utf8')
 
@@ -58,8 +58,9 @@ const data = 'dist/data'
 const maps = existsSync(data) ? readdirSync(data).filter((name) => /^i\d+$/.test(name)) : []
 let samples = 0
 for (const map of maps) {
-  const route = JSON.parse(readFileSync(`${data}/${map}/route.json`, 'utf8')) as HeightedRoute
-  const segments = route.lines.flatMap((line, index) => line.h.slice(1).map((_, k) => ({ line, index, k })))
+  const route = JSON.parse(readFileSync(`${data}/${map}/route.json`, 'utf8')) as PrecomputedRoute
+  const lines = Object.values(route.variants).flatMap((v) => v.lines)
+  const segments = lines.flatMap((line, index) => line.h.slice(1).map((_, k) => ({ line, index, k })))
   assert.ok(segments.length, `${map} has no route segments`)
   const count = Math.ceil(segments.length * 0.1)
   for (let i = 0; i < count; i++) {
@@ -67,13 +68,24 @@ for (const map of maps) {
     const points: Point[] = [[line.at[k * 2]!, line.at[k * 2 + 1]!], [line.at[k * 2 + 2]!, line.at[k * 2 + 3]!]]
     const lower = map === 'i230' && (line.h[k]! + line.h[k + 1]!) / 2 < -47
     const style = routeSegmentStyle(line, k + 1, lower)
-    const expectedStyle = line.lava?.includes(k + 1) ? 'lava'
-      : line.breaks?.includes(k + 1) || line.gaps.includes(k) || line.gaps.includes(k + 1) ? 'gap'
+    const f = line.flags[k] ?? 0
+    const expectedStyle = (f & SegFlag.Lava) !== 0 ? 'lava'
+      : (f & SegFlag.Gap) !== 0 ? 'gap'
       : line.side ? 'side' : lower ? 'lower' : 'main'
     assert.equal(style, expectedStyle, `${map} line ${index}, segment ${k + 1} classification`)
     const [, label, alpha] = cases.find(([name]) => name === expectedStyle)!
     check(points, style, lineSpec(label), alpha, false, `${map} line ${index}, segment ${k + 1} (${style})`)
     samples++
+  }
+}
+
+// Verify zero routing/navmesh/WASM code ships into the browser bundle
+const assetsDir = 'dist/assets'
+if (existsSync(assetsDir)) {
+  for (const file of readdirSync(assetsDir)) {
+    if (!file.endsWith('.js')) continue
+    const bundle = readFileSync(`${assetsDir}/${file}`, 'utf8')
+    assert.ok(!/recast-navigation|generateTiledNavMesh|findGuidedCorridor|NavMeshQuery/i.test(bundle), `Unexpected routing code found in browser bundle ${file}`)
   }
 }
 

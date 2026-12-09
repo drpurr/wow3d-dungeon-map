@@ -1,4 +1,4 @@
-// Loads a dungeon exported by build/extract.ts (Twinmap's file formats) into three.js.
+// Loads a dungeon exported by build/extract.ts into three.js.
 // Axes (README "Coordinates"): three x = u (east), y = height, z = v (south), all in yards.
 import * as THREE from 'three'
 import { HIDDEN_TEXTURES } from './hidden'
@@ -42,18 +42,18 @@ export interface Paint {
   array: boolean
   cutout: boolean
   open: boolean
-  /** A liquid (Twinmap shared/water.ts: 1 water, 2 lava, 3 fel, 4 tar), drawn see-through. */
+  /** A liquid (1 water, 2 lava, 3 fel, 4 tar), drawn see-through. */
   liquid?: number
-  /** A ground block's textures (Twinmap shared/ground.ts): the pile of all, its four layers a piece, their mixes. */
+  /** A ground block's textures: the pile of all, its four layers a piece, their mixes. */
   ground?: { pile: THREE.Texture; layers: THREE.Texture; mix: THREE.Texture }
 }
-/** Texture loading: dxt says the card reads S3TC (Twinmap's .bin textures are DXT as the game keeps them). */
+/** Texture loading: dxt says the card reads S3TC (.bin textures are DXT as the game keeps them). */
 export interface Look { dxt: boolean }
 
 const FORMATS = { dxt1: THREE.RGB_S3TC_DXT1_Format, dxt1a: THREE.RGBA_S3TC_DXT1_Format, dxt3: THREE.RGBA_S3TC_DXT3_Format, dxt5: THREE.RGBA_S3TC_DXT5_Format } as const
 type Levels = { width: number; height: number; data: Uint8Array }[]
 
-/** A .bin texture (Twinmap main/buildings.ts): Uint32 levels, then width, height, size and the DXT bytes of each. */
+/** A .bin texture: Uint32 levels, then width, height, size and the DXT bytes of each. */
 async function dxtLevels(id: number): Promise<Levels> {
   const b = new Uint8Array(await inflated(`${DATA}/buildings/tex/${id}.bin`)), v = new DataView(b.buffer)
   const out: Levels = []
@@ -120,7 +120,7 @@ async function material(paint: (p: Paint) => THREE.Material, look: Look | null, 
 }
 
 interface Built { geometry: THREE.BufferGeometry; draws: Draw[] }
-/** One building file as geometry with a group per kept draw, ceilings left out (Twinmap draws dungeons without them). */
+/** One building file as geometry with a group per kept draw, ceilings left out. */
 async function building(file: string, cut: Set<number>): Promise<Built> {
   const b = await inflated(`${DATA}/buildings/${file}.bin`)
   const [h, at] = head<BuildingHead>(b)
@@ -171,14 +171,12 @@ async function propModel(file: number): Promise<{ top: number; tall: number; ski
 
 export interface Loaded {
   group: THREE.Group; buildings: THREE.Group; props: THREE.Group; ground: THREE.Group; box: THREE.Box3
-  /** Every up-facing dungeon surface height in each ground square, by squareKey. */
-  surfaces: Map<number, number[]>
 }
 /** The key of the ground square holding a point (u east, v south, yards). */
 export const squareKey = (u: number, v: number): number => Math.floor(v / STEP) * CELLS + Math.floor(u / STEP)
 
-/** paint makes the material of each run; open is set for Twinmap's placed kind 2 (a dungeon building), whose material
- * should discard what faces down, as Twinmap's openTop does (renderer/src/buildings3d.ts), or cave vaults hide the
+/** paint makes the material of each run; open is set for placed kind 2 (a dungeon building), whose material
+ * should discard what faces down, or cave vaults hide the
  * rooms. look null loads no textures. */
 export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Material, look: Look | null): Promise<Loaded> {
   const group = new THREE.Group(), buildings = new THREE.Group(), props = new THREE.Group(), ground = new THREE.Group()
@@ -236,9 +234,11 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   )
 
   // the ground, block by block: heights/<column>/<row>.bin, 129 x 129 from the north-west corner; levels/6/ the same
-  // grid's water levels and what each square holds (Twinmap shared/levels.ts)
-  const surfaces = new Map<number, number[]>(), lowest = lowestFloors(floors, surfaces), pile = look?.dxt ? await groundPile(dir) : null
-  for (const [column, row] of await groundBlocks(map)) {
+  // grid's water levels and what each square holds
+  // interior-only dungeons (no ground) skip rasterizing every floor triangle
+  const grounds = await groundBlocks(map), lowest = grounds.length ? lowestFloors(floors) : new Map<number, number>()
+  const pile = grounds.length && look?.dxt ? await groundPile(dir) : null
+  for (const [column, row] of grounds) {
     const h = new Int16Array(await inflated(`${dir}/heights/${column}/${row}.bin`))
     const lv = await inflated(`${dir}/levels/6/${column}/${row}.bin`).catch(() => null)
     const n = SIDE * SIDE, water = lv && new Int16Array(lv, n * 2, n), kinds = lv && new Uint8Array(lv, n * 4)
@@ -270,7 +270,7 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   }
 
   const box = new THREE.Box3().setFromObject(buildings)
-  return { group, buildings, props, ground, box, surfaces }
+  return { group, buildings, props, ground, box }
 }
 
 /** The blocks with ground heights, from the export report's file list. */
@@ -289,15 +289,12 @@ const ROOF = 6
 /** Ground squares a side of the whole map (64 blocks of 128): the key of a square is row * CELLS + column. */
 const CELLS = 64 * 128
 
-/** The lowest up-facing surface of the dungeon's buildings in each ground square, by the square's key; all gets every one. */
-function lowestFloors(floors: { mesh: THREE.Mesh; liquid: boolean[] }[], all: Map<number, number[]>): Map<number, number> {
+/** The lowest up-facing surface of the dungeon's buildings in each ground square, by the square's key. */
+function lowestFloors(floors: { mesh: THREE.Mesh; liquid: boolean[] }[]): Map<number, number> {
   const out = new Map<number, number>()
   const put = (u: number, v: number, h: number): void => {
     const k = squareKey(u, v), was = out.get(k)
     if (was === undefined || h < was) out.set(k, h)
-    const list = all.get(k)
-    if (!list) all.set(k, [h])
-    else if (!list.some((x) => Math.abs(x - h) < 1)) list.push(h)
   }
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3()
   for (const { mesh, liquid } of floors) {
@@ -359,7 +356,7 @@ function liquid(paint: (p: Paint) => THREE.Material, kind: number): THREE.Materi
   return liquids.get(kind)!
 }
 
-// Ground textures (Twinmap shared/ground.ts): every texture 256 wide in DXT1 with 9 levels, kept level by level.
+// Ground textures: every texture 256 wide in DXT1 with 9 levels, kept level by level.
 const TEX_SIDE = 256, LEVELS = 9, PIECES = 16, MIX_SIDE = 1024
 const levelBytes = (l: number): number => Math.max(1, TEX_SIDE >> l >> 2) ** 2 * 8
 const pileLevel = (count: number, l: number): number => Array.from({ length: l }, (_, k) => levelBytes(k)).reduce((x, y) => x + y, 0) * count

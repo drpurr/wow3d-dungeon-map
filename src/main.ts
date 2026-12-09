@@ -2,10 +2,11 @@
 // layer with the route, stops, spawns and labels. Axes as src/scene.ts: three x = u, y = height, z = v.
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { DATA, loadDungeon, squareKey, type Paint } from './scene'
+import { DATA, loadDungeon, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
 import { C, drawRouteRun, routeSegmentStyle } from './route-style'
-import type { HeightedRoute, RouteLine } from '../build/route'
+import { createAuthorHelper } from './author'
+import { SegFlag, type PrecomputedLine, type PrecomputedRoute } from '../build/router/types'
 import type { Usable } from '../build/objects'
 
 const MAP = [230, 429].find((m) => String(m) === new URLSearchParams(location.search).get('map')) ?? 36
@@ -102,7 +103,7 @@ const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
-const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] } // Twinmap buildings3d.ts
+const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] }
 // focus: the xz box (x0, z0, x1, z1) of a selected stop's leg; everything outside it dims
 // below: the chosen floor's bottom; what lies under it fades to ghost (0: hidden)
 const DIMMED = `if (w.y < below || !inBox(w.xz)) { if (ghost <= 0.0) discard; c = mix(vec3(0.094,0.094,0.145), c, ghost); }
@@ -128,7 +129,7 @@ function paint(p: Paint): THREE.Material {
     })
   }
   if (p.ground) {
-    // Twinmap ground3d.ts: a piece's four layers, the first times what the others leave, 8 repeats a piece
+    // Ground splatting: a piece's four layers, the first times what the others leave, 8 repeats a piece
     return new THREE.ShaderMaterial({
       uniforms: { ...uniforms, pile: { value: p.ground.pile }, layers: { value: p.ground.layers }, mixes: { value: p.ground.mix } },
       side: THREE.DoubleSide,
@@ -200,7 +201,7 @@ function paint(p: Paint): THREE.Material {
   })
 }
 
-const [d, route, allSpawns, usables] = await Promise.all([loadDungeon(MAP, paint, { dxt: renderer.extensions.has('WEBGL_compressed_texture_s3tc') }), json<HeightedRoute>(`${DATA}/i${MAP}/route.json`), json<Spawn[]>(`${DATA}/i${MAP}/spawns.json`), json<Usable[]>(`${DATA}/i${MAP}/objects.json`).catch(() => [] as Usable[])]).catch((error: unknown) => {
+const [d, route, allSpawns, usables] = await Promise.all([loadDungeon(MAP, paint, { dxt: renderer.extensions.has('WEBGL_compressed_texture_s3tc') }), json<PrecomputedRoute>(`${DATA}/i${MAP}/route.json`), json<Spawn[]>(`${DATA}/i${MAP}/spawns.json`), json<Usable[]>(`${DATA}/i${MAP}/objects.json`).catch(() => [] as Usable[])]).catch((error: unknown) => {
   status.textContent = `${title} could not load. Check the local map export or select another dungeon.`
   throw error
 })
@@ -209,72 +210,15 @@ status.remove()
 const spawns = allSpawns.filter((s) => !s.hidden)
 // invisible helper objects a script also toggles (collision stand-ins) are left out of the note
 const marks = usables.map((o) => ({ ...o, line1: `Interact: ${[...new Set(o.toggles.filter((t) => !/collision|dummy/i.test(t.name)).map((t) => `${t.action}s ${t.name}`))].join(', ')}`, line2: USE_NOTES[o.name] ?? 'Classic reference (DB script)' }))
-// shortcut: same box as LYCEUM_CUT, whose rock is discarded on screen, so it hides nothing
-const lyceum = (u: number, v: number, h: number): boolean => MAP === 230 && h > -76 && u > 17460 && u < 17620 && v > 15655 && v < 15770
-const routeLines = [...route.lines, ...(route.keyRun ? [...route.keyRun.lines, route.keyRun.prison, ...(route.keyRun.bael ? [route.keyRun.bael] : [])] : [])]
-// Styles are set per segment from its two ends, so a long segment passing under a gate or another path stayed solid:
-// split every line into pieces of at most PIECE yards, heights on the nearest floor within reach of the straight slope.
-const PIECE = 2
-for (const l of routeLines) {
-  const at: number[] = [l.at[0]!, l.at[1]!], h: number[] = [l.h[0]!], gaps = new Set<number>(), lava: number[] = [], breaks: number[] = []
-  if (l.gaps.includes(0)) gaps.add(0)
-  for (let k = 1; k < l.h.length; k++) {
-    const pu = l.at[k * 2 - 2]!, pv = l.at[k * 2 - 1]!, ph = l.h[k - 1]!, u = l.at[k * 2]!, v = l.at[k * 2 + 1]!, n = Math.max(1, Math.ceil(Math.hypot(u - pu, v - pv) / PIECE))
-    const gap = l.gaps.includes(k) || l.gaps.includes(k - 1)
-    for (let i = 1; i <= n; i++) {
-      const t = i / n, x = pu + (u - pu) * t, y = pv + (v - pv) * t, z = ph + (l.h[k]! - ph) * t
-      const floor = i < n ? (d.surfaces.get(squareKey(x, y)) ?? []).filter((s) => Math.abs(s - z) <= 2).sort((a, b) => Math.abs(a - z) - Math.abs(b - z))[0] : undefined
-      at.push(x, y)
-      h.push(i < n ? (floor ?? z) : l.h[k]!)
-      const j = h.length - 1
-      if ((i < n && gap) || (i === n && l.gaps.includes(k))) gaps.add(j)
-      if (l.lava?.includes(k)) lava.push(j)
-      if (l.breaks?.includes(k)) breaks.push(j)
-    }
-  }
-  Object.assign(l, { at, h, gaps: [...gaps], lava, breaks })
-}
-/** The lowest dungeon surface at least 4 yd over each route point (Infinity for open sky): the path runs under it. */
-const cover = new Map<RouteLine, number[]>()
-for (const l of routeLines)
-  cover.set(l, l.h.map((h, i) => {
-    const u = l.at[i * 2]!, v = l.at[i * 2 + 1]!
-    return Math.min(Infinity, ...(d.surfaces.get(squareKey(u, v)) ?? []).filter((s) => s > h + 4 && !lyceum(u, v, s)))
-  }))
-/**
- * Where a route crosses itself on one level, the earlier pass gives way: its segments within CROSS_SPAN pieces of the
- * crossing draw like a path under a floor, the later pass solid over it. Groups are the routes the picker shows.
- */
-const CROSS_SPAN = 3
-const crossing = new Map<RouteLine, Set<number>>()
-for (const group of [route.lines.filter((l) => !l.side), ...(route.keyRun ? [[...route.keyRun.lines], [route.keyRun.prison], route.keyRun.bael ? [route.keyRun.bael] : []] : [])]) {
-  const segs: { l: RouteLine; k: number; order: number }[] = [], cells = new Map<number, number[]>()
-  const cellOf = (u: number, v: number): number => Math.floor(u / 4) * 10000 + Math.floor(v / 4)
-  for (const l of group) for (let k = 1; k < l.h.length; k++) {
-    const i = segs.push({ l, k, order: segs.length }) - 1, cell = cellOf(l.at[k * 2]!, l.at[k * 2 + 1]!)
-    cells.set(cell, [...(cells.get(cell) ?? []), i])
-  }
-  const xz = (s: { l: RouteLine; k: number }, j: number): [number, number] => [s.l.at[(s.k - 1 + j) * 2]!, s.l.at[(s.k - 1 + j) * 2 + 1]!]
-  const meets = (a: (typeof segs)[number], b: (typeof segs)[number]): boolean => {
-    const [p, q] = [xz(a, 0), xz(a, 1)], [r, s] = [xz(b, 0), xz(b, 1)]
-    const side = (o: [number, number], e: [number, number], x: [number, number]): number => Math.sign((e[0] - o[0]) * (x[1] - o[1]) - (e[1] - o[1]) * (x[0] - o[0]))
-    return side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q)
-  }
-  for (const a of segs) for (const cell of [-1, 0, 1].flatMap((dv) => [-1, 0, 1].map((du) => cellOf(a.l.at[a.k * 2]! + du * 4, a.l.at[a.k * 2 + 1]! + dv * 4)))) for (const bi of cells.get(cell) ?? []) {
-    const b = segs[bi]!
-    if (b.order <= a.order + CROSS_SPAN * 2 || Math.abs(a.l.h[a.k]! - b.l.h[b.k]!) > 4 || !meets(a, b)) continue
-    const set = crossing.get(a.l) ?? new Set<number>()
-    for (let k = a.k - CROSS_SPAN; k <= a.k + CROSS_SPAN; k++) set.add(k)
-    crossing.set(a.l, set)
-  }
-}
+const fullLines = route.variants.full?.lines ?? Object.values(route.variants)[0]?.lines ?? []
+const routeLines = Object.values(route.variants).flatMap((v) => v.lines)
 const topCut = Math.ceil(route.top + 12)
 uniforms.cut.value = topCut
 uniforms.lo.value = d.box.min.y
 uniforms.hi.value = Math.min(d.box.max.y, uniforms.cut.value)
 
 // what the map is about: route points and spawns, for the framing and the grid
-const pts: [number, number, number][] = route.lines.flatMap((l) => l.h.map((h, i) => [l.at[i * 2]!, h, l.at[i * 2 + 1]!] as [number, number, number]))
+const pts: [number, number, number][] = fullLines.flatMap((l) => l.h.map((h, i) => [l.at[i * 2]!, h, l.at[i * 2 + 1]!] as [number, number, number]))
 const focus = new THREE.Box3()
 for (const p of pts) focus.expandByPoint(new THREE.Vector3(...p))
 for (const s of spawns) focus.expandByPoint(new THREE.Vector3(s.u, s.z, s.v))
@@ -288,15 +232,16 @@ grid.position.set(fMid.x, d.box.min.y - 8, fMid.z)
 scene.add(grid)
 
 // --- data for the overlay ---
-const describeStops = (items: HeightedRoute['stops']) => items.map((s) => {
+const describeStops = (items: PrecomputedRoute['stops']) => items.map((s) => {
   const own = spawns.filter((x) => matchesEncounter(x.name, s.name))
   const lo = Math.min(...own.map((x) => x.minLevel)), hi = Math.max(...own.map((x) => x.maxLevel))
   return { ...s, own, lvl: own.length ? (lo === hi ? `${lo}` : `${lo}–${hi}`) : '?' }
 })
-const fullStops = describeStops(route.stops)
-const keyStops = describeStops(route.keyRun?.stops ?? [])
+const allStops = describeStops(route.stops)
+const fullStopNames = new Set(route.variants.full?.stopOrder ?? route.stops.map((s) => s.name))
+const fullStops = allStops.filter((s) => fullStopNames.has(s.name))
 const packs = new Map<number, Spawn[]>()
-for (const spawn of spawns.filter((x) => !fullStops.some((s) => s.own.includes(x)))) {
+for (const spawn of spawns.filter((x) => !allStops.some((s) => s.own.includes(x)))) {
   const id = spawn.pack ?? spawn.guid
   const pack = packs.get(id)
   if (pack) pack.push(spawn)
@@ -314,15 +259,16 @@ const fade = { from: 1, to: 1, at: 0 }
 let selectedStop: string | null = null
 const deck = -47
 const routeChoice = $<HTMLSelectElement>('route-choice')
-routeChoice.querySelector('option[value="bael"]')!.toggleAttribute('hidden', !route.keyRun?.bael)
-$('route-controls').hidden = !route.keyRun
-for (const id of ['lower-swatch', 'lower-legend']) $(id).toggleAttribute('hidden', !route.keyRun)
-for (const id of ['lava-swatch', 'lava-legend']) $(id).toggleAttribute('hidden', !route.lines.some((l) => l.lava?.length))
-function activeLines(): RouteLine[] {
-  if (!route.keyRun || routeChoice.value === 'full') return route.lines
-  if (routeChoice.value === 'prison' && route.keyRun.prison) return [route.keyRun.prison]
-  if (routeChoice.value === 'bael' && route.keyRun.bael) return [route.keyRun.bael]
-  return [route.keyRun.lines[routeChoice.value === 'inbound' ? 1 : 0]]
+const hasVariants = Object.keys(route.variants).length > 1
+routeChoice.querySelector('option[value="bael"]')!.toggleAttribute('hidden', !route.variants.bael)
+$('route-controls').hidden = !hasVariants
+for (const id of ['lower-swatch', 'lower-legend']) $(id).toggleAttribute('hidden', !hasVariants)
+for (const id of ['lava-swatch', 'lava-legend']) $(id).toggleAttribute('hidden', !routeLines.some((l) => l.flags.some((f) => (f & SegFlag.Lava) !== 0)))
+function activeVariantName(): string {
+  return route.variants[routeChoice.value] ? routeChoice.value : 'full'
+}
+function activeLines(): PrecomputedLine[] {
+  return route.variants[activeVariantName()]?.lines ?? fullLines
 }
 
 function resetCam(): void {
@@ -377,14 +323,13 @@ function band(): { lo: number; hi: number; box: [number, number, number, number]
 /** Strength of something at height h: 0 above the cut roof (or hidden below), the ghost below the floor, else 1. */
 let floorA = (h: number, u: number, v: number): number => (h + u + v > Infinity ? 0 : 1)
 const req = (): void => void (raf ||= requestAnimationFrame(() => ((raf = 0), draw())))
-const allStops = [...fullStops, ...keyStops]
 
 // X-ray: which route points, stops and spawns the scene hides from the camera. One GPU point per probe compares its
 // depth with the scene's (sceneTarget) and writes a pixel; the read back is async, so results land a frame late.
 const probes: number[] = []
 const probe = (u: number, h: number, v: number): number => (probes.push(u, h, v), probes.length / 3 - 1)
-const lineProbe = new Map<RouteLine, number>(), stopProbe = new Map<string, number>(), spawnProbe = new Map<number, number>()
-for (const l of cover.keys()) {
+const lineProbe = new Map<PrecomputedLine, number>(), stopProbe = new Map<string, number>(), spawnProbe = new Map<number, number>()
+for (const l of routeLines) {
   lineProbe.set(l, probes.length / 3)
   l.h.forEach((h, i) => probe(l.at[i * 2]!, h + 0.3, l.at[i * 2 + 1]!))
 }
@@ -435,22 +380,35 @@ function keepSet(): Set<string> | null {
   return new Set([id, ...(stop ? [stop.name, ...stop.own.map((sp) => `spawn${sp.guid}`)] : [])])
 }
 type Pt = [number, number, number, number] // u, h, v, line
-/** The walked leg into a stop: active main-line points from the stop before it (or the entrance) to the stop. */
-function leg(name: string, stops: { name: string; u: number; h: number; v: number }[]): Pt[] {
-  const path: Pt[] = activeLines().filter((l) => !l.side).flatMap((l, k) => l.h.map((h, i) => [l.at[i * 2]!, h, l.at[i * 2 + 1]!, k] as Pt))
-  const at = (s: { u: number; h: number; v: number }): number => {
-    let best = 0, bd = Infinity
-    path.forEach(([u, h, v], i) => {
-      const d = (u - s.u) ** 2 + (v - s.v) ** 2 + (h - s.h) ** 2
-      if (d < bd) ((bd = d), (best = i))
-    })
-    return best
-  }
+const variantMainPoints = new Map<string, Pt[]>()
+for (const [name, v] of Object.entries(route.variants)) {
+  variantMainPoints.set(name, v.lines.filter((l) => !l.side).flatMap((l, k) => l.h.map((h, i) => [l.at[i * 2]!, h, l.at[i * 2 + 1]!, k] as Pt)))
+}
+/** The walked leg into a stop: O(1) slice of the active variant's precomputed main-line points using stop.atVertex. */
+function leg(name: string, stops: (typeof allStops)[number][]): Pt[] {
+  const vName = activeVariantName()
+  const path = variantMainPoints.get(vName) ?? []
   const target = stops.find((s) => s.name === name)
-  if (!target) return []
-  const end = at(target), from = Math.max(0, ...stops.map(at).filter((i) => i < end))
+  const end = target?.atVertex[vName]
+  if (end === undefined || !path.length) return []
+  let from = 0
+  for (const s of stops) {
+    const idx = s.atVertex[vName]
+    if (idx !== undefined && idx < end && idx > from) from = idx
+  }
   return path.slice(from, end + 1)
 }
+
+const author = import.meta.env.DEV || new URLSearchParams(location.search).has('author')
+  ? createAuthorHelper({
+      map: MAP,
+      camera,
+      pickTargets: () => [d.buildings, d.ground],
+      maxVisibleY: () => Math.min(uniforms.cut.value, uniforms.roof.value),
+      project: proj,
+      redraw: req,
+    })
+  : null
 
 function draw(): void {
   place()
@@ -468,12 +426,8 @@ function draw(): void {
     return h > roof ? 0 : h < b.lo - 1 ? ghost : 1
   }
   const onDeck = (h: number, u: number, v: number): boolean => floorA(h, u, v) > 0
-  const objective = keyStops.find((s) => s.role === 'objective')
-  const stops = objective && ['inbound', 'bael'].includes(routeChoice.value) ? [...fullStops, objective] : fullStops
-  const selected = routeChoice.value === 'outbound' ? keyStops.slice(0, 2).map((s) => s.name)
-    : routeChoice.value === 'inbound' ? keyStops.slice(1).map((s) => s.name)
-    : routeChoice.value === 'bael' ? [objective?.name, 'Lord Incendius', "Bael'Gar"]
-    : routeChoice.value === 'prison' ? ['High Interrogator Gerstahn'] : fullStops.map((s) => s.name)
+  const selected = route.variants[activeVariantName()]?.stopOrder ?? fullStops.map((s) => s.name)
+  const stops = allStops.filter((s) => fullStopNames.has(s.name) || selected.includes(s.name))
   const keep = keepSet(), fo = (id: string): number => (!keep || keep.has(id) ? 1 : 0.25)
   const legPts = selectedStop ? leg(selectedStop, stops.filter((s) => selected.includes(s.name))) : []
   if (legPts.length > 1) {
@@ -511,8 +465,8 @@ function draw(): void {
         const base = routeSegmentStyle(l, k, MAP === 230 && mid < deck)
         if (base === 'lava' || base === 'gap') return base
         if (base === 'side') return seen(k) ? base : 'side-behind'
-        const c = cover.get(l)
-        if ((c && c[k - 1]! <= cut && c[k]! <= cut) || crossing.get(l)?.has(k)) return `${base}-under`
+        const c0 = l.cover[k - 1], c1 = l.cover[k]
+        if ((c0 !== null && c0 !== undefined && c0 <= cut && c1 !== null && c1 !== undefined && c1 <= cut) || ((l.flags[k - 1] ?? 0) & SegFlag.Crossing) !== 0) return `${base}-under`
         return seen(k) ? base : `${base}-behind`
       }
       let k = 1
@@ -550,7 +504,7 @@ function draw(): void {
     }
   }
 
-  const start = route.lines[0]!
+  const start = fullLines[0]!
   if (start.h[0]! <= cut) {
     ctx.globalAlpha = routeA
     const [x, y] = proj(start.at[0]!, start.h[0]! + 0.6, start.at[1]!)
@@ -730,6 +684,7 @@ function draw(): void {
     ctx.textAlign = 'left'
     hits.push({ x, y, r: 12, pri: 3, id: m.name, tip: { title: m.name, color: C.yellow, line1: m.line1, line2: m.line2 } })
   }
+  author?.drawOverlay(ctx)
   ctx.globalAlpha = 1
 }
 
@@ -847,6 +802,7 @@ const up = (): void => {
 ui.addEventListener('pointerup', up)
 ui.addEventListener('click', (e) => {
   if (Math.hypot(e.offsetX - down.x, e.offsetY - down.y) > 4) return // a drag, not a click
+  if (author?.handleClick(e.offsetX, e.offsetY, W, H, e.altKey)) return
   if (e instanceof PointerEvent && e.pointerType === 'touch') hover(e.offsetX, e.offsetY)
   const id = pick(e.offsetX, e.offsetY)?.id
   selectedStop = id && allStops.some((s) => s.name === id) && selectedStop !== id ? id : null

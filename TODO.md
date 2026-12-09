@@ -1,1 +1,2 @@
- 
+persistent settings
+fix brd houndmaster

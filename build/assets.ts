@@ -1,5 +1,5 @@
-// Every file the viewer will load for a dungeon, found by following the references in Twinmap's output
-// (shared/buildings.ts, shared/props.ts), and which of them are missing from the export.
+// Every file the viewer will load for a dungeon, found by following the references in the local data folder,
+// and which of them are missing from the export.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { inflateSync } from 'node:zlib'

@@ -4,8 +4,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
-import type { RouteLine } from './route'
+import { SegFlag } from './router/types'
 import { HIDDEN_TEXTURES } from '../src/hidden'
+
+export interface WallCheckLine { at: number[]; h: number[]; gaps?: number[]; breaks?: number[]; flags?: number[] }
 
 export type V = [number, number, number]
 /** Yards over the route's height the segment is tested at: over railings and steps, under door lintels. */
@@ -83,13 +85,15 @@ export function crosses(p: V, q: V, tris: V[][]): boolean {
 }
 
 /** Every segment of the lines that crosses a wall; gap marks a segment whose height is interpolated. */
-export function crossings(lines: RouteLine[], tris: V[][]): Crossing[] {
+export function crossings(lines: WallCheckLine[], tris: V[][]): Crossing[] {
   const out: Crossing[] = []
   lines.forEach((l, line) => {
     for (let k = 1; k < l.h.length; k++) {
       const p: V = [l.at[k * 2 - 2]!, l.h[k - 1]! + CHEST, l.at[k * 2 - 1]!], q: V = [l.at[k * 2]!, l.h[k]! + CHEST, l.at[k * 2 + 1]!]
-      if (crosses(p, q, tris))
-        out.push({ line, point: k, u: q[0], v: q[2], h: l.h[k]!, gap: l.gaps.includes(k) || l.gaps.includes(k - 1) || !!l.breaks?.includes(k) })
+      if (crosses(p, q, tris)) {
+        const isGap = l.flags ? ((l.flags[k - 1] ?? 0) & SegFlag.Gap) !== 0 : (!!l.gaps?.includes(k) || !!l.gaps?.includes(k - 1) || !!l.breaks?.includes(k))
+        out.push({ line, point: k, u: q[0], v: q[2], h: l.h[k]!, gap: isGap })
+      }
     }
   })
   return out

@@ -9,7 +9,7 @@ export const DUMP_NAME = 'ClassicDB_1_12_1_z2815.sql.gz'
 export const SOURCE = `classic-db@${DUMP_COMMIT.slice(0, 7)}`
 const CACHE = resolve(import.meta.dirname, '..', '.cache', 'classic-db')
 
-/** Twinmap's map yards (README "Coordinates"): u east and v south of the world's north-west corner, h = world z. */
+/** Map yards (README "Coordinates"): u east and v south of the world's north-west corner, h = world z. */
 export const MIDDLE = (64 / 2) * (1600 / 3)
 export const toMap = (x: number, y: number): [number, number] => [MIDDLE - y, MIDDLE - x]
 export const toWorld = (u: number, v: number): [number, number] => [MIDDLE - v, MIDDLE - u]

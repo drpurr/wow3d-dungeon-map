@@ -2,6 +2,7 @@
 // ?tilt=<deg from straight down>&turn=<deg>&ground=0&props=0&route=0&zoom=<scale>&cx=<u>&cz=<v>
 import * as THREE from 'three'
 import { loadDungeon } from './scene'
+import { SegFlag, type PrecomputedRoute } from '../build/router/types'
 
 const q = new URLSearchParams(location.search)
 const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d)
@@ -39,13 +40,14 @@ lo.value = num('lo', box.min.y)
 if (q.has('cx')) mid.x = num('cx', mid.x)
 if (q.has('cz')) mid.z = num('cz', mid.z)
 
-const route = (await (await fetch(`./data/i${map}/route.json`)).json()) as { top: number; lines: { side: boolean; at: number[]; h: number[]; gaps: number[] }[]; stops: { u: number; v: number; h: number }[] }
-if (!q.has('cut')) cut.value = route.top + 12 // Twinmap's DUNGEON_CUT over the highest walked floor
+const route = (await (await fetch(`./data/i${map}/route.json`)).json()) as PrecomputedRoute
+const lines = route.variants.full?.lines ?? Object.values(route.variants)[0]?.lines ?? []
+if (!q.has('cut')) cut.value = route.top + 12 // shell cut over the highest walked floor
 hi.value = num('hi', Math.min(box.max.y, cut.value))
 if (num('route', 1) === 1) {
-  for (const l of route.lines) {
+  for (const l of lines) {
     for (let k = 1; k < l.h.length; k++) {
-      const gap = l.gaps.includes(k) || l.gaps.includes(k - 1)
+      const gap = ((l.flags[k - 1] ?? 0) & SegFlag.Gap) !== 0
       const pts = [k - 1, k].map((i) => new THREE.Vector3(l.at[i * 2]!, l.h[i]! + 1, l.at[i * 2 + 1]!))
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: gap ? 0xff8800 : l.side ? 0xff66ff : 0xffffff, depthTest: num('xray', 0) === 0 }))
       line.renderOrder = 2

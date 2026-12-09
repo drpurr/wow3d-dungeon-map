@@ -2,17 +2,17 @@
 // Also writes docs/spawn-verification.md rows for what is not there yet (plan C5). Usage: README.md.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { surfaces } from './floors'
+import { surfaces } from './geometry'
 import { crossings, walls } from './walls'
 import { loadSpawns, type Spawn } from './spawns'
-import { loadObjects } from './objects'
-import type { HeightedRoute, RouteLine } from './route'
+import { loadObjects, type Usable } from './objects'
+import { SegFlag, type PrecomputedLine, type PrecomputedRoute } from './router/types'
 import { matchesEncounter } from '../src/encounters'
 
 const ROOT = resolve(import.meta.dirname, '..'), DATA = join(ROOT, 'public', 'data'), MAP = Number(process.env.MAP ?? 36)
 const ON = 3, LINK = 15
 if (!existsSync(join(DATA, `i${MAP}`, 'route.json'))) throw new Error('no export: run npm run extract')
-const route = JSON.parse(readFileSync(join(DATA, `i${MAP}`, 'route.json'), 'utf8')) as HeightedRoute
+const route = JSON.parse(readFileSync(join(DATA, `i${MAP}`, 'route.json'), 'utf8')) as PrecomputedRoute
 const s = surfaces(DATA, MAP)
 const { spawns, stats } = await loadSpawns(MAP)
 
@@ -37,43 +37,48 @@ for (const x of off) {
   console.log(`  OFF guid ${x.guid} ${x.name} z ${x.z.toFixed(1)} surfaces ${at.map((h) => h.toFixed(1)).join(' ') || 'none'}${x.movement ? ' (moves)' : ''}`)
 }
 
-const name = (l: RouteLine, i: number): string => `line ${i}${l.wing ? ` (${l.wing}, level ${l.level})` : ''}${l.side ? ' (side)' : ''}`
-const wings = [...new Set(route.lines.map((l) => l.wing))].filter((w) => w)
+const name = (l: PrecomputedLine, i: number): string => `line ${i}${l.wing ? ` (${l.wing})` : ''}${l.side ? ' (side)' : ''}`
+const wings = [...new Set(route.variants.full!.lines.map((l) => l.wing))].filter((w) => w)
 if (wings.length) {
-  console.log('\nwing start heights (no entrance pin: the floor at the first point nearest the first boss pin):')
+  console.log('\nwing start heights:')
   for (const w of wings) {
-    const l = route.lines.find((x) => x.wing === w)!, st = route.stops.find((x) => x.wing === w && x.pin !== undefined)
-    console.log(`  ${w}: ${l.h[0]} at ${l.at[0]!.toFixed(0)}, ${l.at[1]!.toFixed(0)}; floors there ${s.at(l.at[0]!, l.at[1]!).map((h) => h.toFixed(1)).join(' ')}; ${st?.name} pin ${st?.pin}`)
+    const l = route.variants.full!.lines.find((x) => x.wing === w)!, st = route.stops.find((x) => x.wing === w)
+    console.log(`  ${w}: ${l.h[0]} at ${l.at[0]!.toFixed(0)}, ${l.at[1]!.toFixed(0)}; floors there ${s.at(l.at[0]!, l.at[1]!).map((h) => h.toFixed(1)).join(' ')}; ${st ? `first stop ${st.name} at height ${st.h}` : 'no stops'}`)
   }
 }
 
-console.log('\nroute points with no surface in climb reach (height interpolated):')
-route.lines.forEach((l, i) => l.gaps.length && console.log(`  ${name(l, i)}: points ${l.gaps.join(', ')}`))
+const variants = Object.entries(route.variants)
+const gaps = (l: PrecomputedLine): number[] =>
+  l.flags.flatMap((flag, i) => (flag & SegFlag.Gap) !== 0 ? [i + 1] : [])
 
-console.log('\nroute breaks (segments mostly off any floor):')
-route.lines.forEach((l, i) => l.breaks?.length && console.log(`  ${name(l, i)}: points ${l.breaks.join(', ')}`))
-console.log(`  total: ${route.lines.reduce((n, l) => n + (l.breaks?.length ?? 0), 0)} breaks, ${route.lines.reduce((n, l) => n + l.gaps.length, 0)} gaps`)
+console.log('\nroute gap segments (listed by ending point):')
+for (const [variant, { lines }] of variants) lines.forEach((l, i) => {
+  const points = gaps(l)
+  if (points.length) console.log(`  ${variant} ${name(l, i)}: points ${points.join(', ')}`)
+})
+console.log(`  total: ${route.stats.breaks} breaks, ${route.stats.gaps} gaps`)
 
-// a break near a door something toggles, or near the thing used: the level may change in game (BRD's Giant Doors
-// close into a bridge; the old cliff break there was 75 yd from the lock)
-const NEAR_DOOR = 80, doors = (await loadObjects(MAP)).flatMap((o) => [
+// A gap near a door or its control may reflect a level change in game (BRD's Giant Doors close into a bridge).
+const objectsPath = join(DATA, `i${MAP}`, 'objects.json')
+const objects = existsSync(objectsPath)
+  ? JSON.parse(readFileSync(objectsPath, 'utf8')) as Usable[]
+  : await loadObjects(MAP)
+const NEAR_DOOR = 80, doors = objects.flatMap((o) => [
   ...o.toggles.map((d) => ({ ...d, note: `${d.action === 'open' ? 'opened' : 'closed'} by ${o.name}${d.startOpen ? ', starts open' : ''}` })),
   { ...o, note: `used to ${[...new Set(o.toggles.map((d) => `${d.action} ${d.name}`))].join(', ')}` },
 ])
-console.log(`\nroute breaks within ${NEAR_DOOR} yd of a door something opens or closes, or of the thing used (CLAUDE.md procedure 1):`)
-route.lines.forEach((l, i) => {
-  for (const k of l.breaks ?? []) {
-    const near = doors.filter((d) => [k - 1, k].some((j) => j >= 0 && Math.hypot(l.at[j * 2]! - d.u, l.at[j * 2 + 1]! - d.v) <= NEAR_DOOR))
-    for (const d of near) console.log(`  ${name(l, i)} point ${k}: ${d.name} (${d.note}) at ${d.u.toFixed(0)}, ${d.v.toFixed(0)}, ${d.h.toFixed(0)}`)
+console.log(`\nroute gaps within ${NEAR_DOOR} yd of a door something opens or closes, or of the thing used (CLAUDE.md procedure 1):`)
+for (const [variant, { lines }] of variants) lines.forEach((l, i) => {
+  for (const k of gaps(l)) {
+    const near = doors.filter((d) => [k - 1, k].some((j) => Math.hypot(l.at[j * 2]! - d.u, l.at[j * 2 + 1]! - d.v) <= NEAR_DOOR))
+    for (const d of near) console.log(`  ${variant} ${name(l, i)} point ${k}: ${d.name} (${d.note}) at ${d.u.toFixed(0)}, ${d.v.toFixed(0)}, ${d.h.toFixed(0)}`)
   }
 })
 
 const tris = walls(DATA, MAP)
 console.log('\nroute segments crossing a wall at chest height (gap: height interpolated; door frames count too):')
-const routes: [string, RouteLine[]][] = [['full', route.lines]]
-if (route.keyRun) routes.push(['shadowforge', [...route.keyRun.lines]], ['prison', [route.keyRun.prison]], ['bael', route.keyRun.bael ? [route.keyRun.bael] : []])
-for (const [name, lines] of routes) {
-  const found = crossings(lines, tris)
+for (const [name, variant] of variants) {
+  const found = crossings(variant.lines, tris)
   console.log(`  ${name}: ${found.filter((c) => !c.gap).length} solid, ${found.filter((c) => c.gap).length} in gaps`)
   for (const c of found) console.log(`    line ${c.line} point ${c.point} at ${c.u.toFixed(0)}, ${c.v.toFixed(0)}, ${c.h.toFixed(0)}${c.gap ? ' (gap)' : ''}`)
 }

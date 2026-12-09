@@ -1,8 +1,9 @@
-import type { RouteLine } from '../build/route'
+import { SegFlag, type PrecomputedLine } from '../build/router/types'
 
-export function routeSegmentStyle(line: RouteLine, k: number, lower: boolean): string {
-  if (line.lava?.includes(k)) return 'lava'
-  if (line.breaks?.includes(k) || line.gaps.includes(k) || line.gaps.includes(k - 1)) return 'gap'
+export function routeSegmentStyle(line: PrecomputedLine, k: number, lower: boolean): string {
+  const f = line.flags[k - 1] ?? 0
+  if ((f & SegFlag.Lava) !== 0) return 'lava'
+  if ((f & SegFlag.Gap) !== 0) return 'gap'
   if (line.side) return 'side'
   return lower ? 'lower' : 'main'
 }

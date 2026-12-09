@@ -1,0 +1,172 @@
+{
+ "version": 1,
+ "map": 34,
+ "key": "stockade",
+ "source": "Forever Dungeon Routes (MIT, Checkov23)",
+ "entrances": [
+  {
+   "u": 17065.4,
+   "v": 17048.1,
+   "hHint": -16.4
+  }
+ ],
+ "guides": [
+  {
+   "id": "stockade:0",
+   "variant": "full",
+   "side": false,
+   "level": 0,
+   "points": [
+    [
+     17065.4,
+     17048.1
+    ],
+    [
+     17066.6,
+     16981.4
+    ],
+    [
+     17065.1,
+     16961.6
+    ],
+    [
+     17063.5,
+     16957.7
+    ],
+    [
+     17066.5,
+     16935.5
+    ],
+    [
+     17133.4,
+     16939.6
+    ],
+    [
+     17200,
+     16975.2
+    ]
+   ]
+  },
+  {
+   "id": "stockade:1",
+   "variant": "full",
+   "side": true,
+   "level": 0,
+   "points": [
+    [
+     17065.4,
+     16935
+    ],
+    [
+     17066.7,
+     16898.3
+    ]
+   ]
+  },
+  {
+   "id": "stockade:2",
+   "variant": "full",
+   "side": true,
+   "level": 0,
+   "points": [
+    [
+     17065.4,
+     16935
+    ],
+    [
+     17003.7,
+     16930.2
+    ],
+    [
+     16959.7,
+     16910.4
+    ]
+   ]
+  },
+  {
+   "id": "stockade:3",
+   "variant": "full",
+   "side": true,
+   "level": 0,
+   "points": [
+    [
+     17000.4,
+     16930.5
+    ],
+    [
+     16994.5,
+     16944.4
+    ],
+    [
+     16985.5,
+     16958.4
+    ]
+   ]
+  },
+  {
+   "id": "stockade:4",
+   "variant": "full",
+   "side": true,
+   "level": 0,
+   "points": [
+    [
+     17134.1,
+     16939.2
+    ],
+    [
+     17138.6,
+     16921.3
+    ]
+   ]
+  }
+ ],
+ "stops": [
+  {
+   "role": "boss",
+   "name": "Targorr the Dread",
+   "u": 17066.7,
+   "v": 16898.3,
+   "level": 0,
+   "hHint": -25.6
+  },
+  {
+   "role": "boss",
+   "name": "Dextren Ward",
+   "u": 16959.7,
+   "v": 16910.4,
+   "level": 0,
+   "hHint": -33.9
+  },
+  {
+   "role": "rare",
+   "name": "Bruegal Ironknuckle",
+   "u": 16985.5,
+   "v": 16958.4,
+   "level": 0
+  },
+  {
+   "role": "boss",
+   "name": "Kam Deepfury",
+   "u": 17138.6,
+   "v": 16921.3,
+   "level": 0,
+   "hHint": -34.9
+  },
+  {
+   "role": "boss",
+   "name": "Hamhock",
+   "u": 17172.9,
+   "v": 16961.5,
+   "level": 0,
+   "hHint": -35.1
+  },
+  {
+   "role": "boss",
+   "name": "Bazil Thredd",
+   "u": 17200,
+   "v": 16975.2,
+   "level": 0,
+   "hHint": -33.9
+  }
+ ]
+}
