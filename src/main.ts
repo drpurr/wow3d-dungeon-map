@@ -12,14 +12,6 @@ import type { Usable } from '../build/objects'
 const MAP = [230, 429].find((m) => String(m) === new URLSearchParams(location.search).get('map')) ?? 36
 /** Extra hover notes for objects to use (objects.json), by object name. */
 const USE_NOTES: Record<string, string> = { 'The Shadowforge Lock': 'The closed doors bridge the road to General Angerforge' }
-/** Debug labels at spots under investigation (map u, v, height), always drawn. Remove each once it is settled. */
-const DEBUG_SPOTS: Record<number, { u: number; v: number; h: number; text: string }[]> = {
-  429: [
-    { u: 16279, v: 17056, h: -26, text: "Q2a: into Immol'thar's room, no floor -23 -> -29.5" },
-    { u: 16319, v: 17080, h: -26, text: "Q2b: out of Immol'thar's room, no floor -29.5 -> -23" },
-    { u: 16536, v: 16936, h: -4, text: 'Q3: loop to the upper floor starts/ends; -4 floor does not join' },
-  ],
-}
 const ROLE: Record<string, { color: string; label: string }> = { boss: { color: C.red, label: 'Boss' }, rare: { color: C.sapph, label: 'Rare' }, optional: { color: C.peach, label: 'Optional' }, objective: { color: C.yellow, label: 'Quest objective' } }
 const FONT = 'Inter, system-ui, sans-serif'
 const TILT = (30 * Math.PI) / 180
@@ -655,15 +647,6 @@ function draw(): void {
     const note = s.role === 'rare' ? 'Rare spawn — not always up' : ''
     if (a === 1)
       hits.push({ x, y, r: 13, pri: 3, id: s.name, tip: { title: s.name, color: col, line1: s.role === 'objective' ? 'Turn in Ironfel for the Shadowforge Key' : `${ROLE[s.role]?.label ?? s.role} · Lv ${s.lvl}`, line2: [state.showRoute && number ? `Stop ${number}` : '', note].filter(Boolean).join(' · ') } })
-  }
-  for (const d of DEBUG_SPOTS[MAP] ?? []) {
-    const [x, y] = proj(d.u, d.h, d.v)
-    ctx.globalAlpha = 1
-    ctx.beginPath()
-    ctx.arc(x, y, 6, 0, Math.PI * 2)
-    ctx.fillStyle = C.mauve
-    ctx.fill()
-    label(d.text, x + 10, y + 4, C.mauve)
   }
   // things to use on the way (Classic DB game object positions)
   for (const m of state.showRoute ? marks : []) {

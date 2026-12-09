@@ -4,3 +4,5 @@ dist/
 public/data/
 graphify-out/
 handoff.md
+.serena/
+.vscode/

@@ -1,162 +1,105 @@
 # dungeon-map
 
-A top-down 3D dungeon map viewer for  WoW: Forever with routes imported from Forever Dungeon Routes.
-The viewer shows dungeon geometry, route stops, and Classic reference spawns. Route lines and stops serve as visual guides.
+A top-down 3D dungeon map viewer for WoW: Forever with offline-precomputed routes built from rough visual guides (Forever Dungeon Routes, MIT).
+The viewer displays dungeon geometry, precomputed 3D routes, stops, interactables, and Classic reference spawns—with **zero live pathfinding or route calculation** at runtime.
 
-The data is extracted once from your own game install into static files under `public/data/`, then served by Vite.
-The page never reads the game.
+All dungeon geometry and precomputed routes live as static files under `public/data/`, served by Vite. The browser never reads the game install or runs navmesh code.
 
-Use the dungeon selector or open `/?map=230` for Blackrock Depths. Both dungeons can be exported into the same
-local data directory. Blackrock Depths includes a full clear, two legs for the Shadowforge Key, a follow-on leg to
-Bael'Gar after the turn-in, and a Prison Cell Key route to High Interrogator Gerstahn. Encounter and spawn markers stay
-on the map when changing routes. Use Elevation to isolate the upper overlays or cut away the upper geometry.
-Arrows show the direction of travel. The Lyceum uses a north-side detour and a local cutaway to expose the playable floor.
+Use the dungeon selector or open `/?map=230` (Blackrock Depths), `/?map=36` (The Deadmines), or `/?map=429` (Dire Maul). Blackrock Depths includes a full clear, two legs for the Shadowforge Key, a follow-on leg to Bael'Gar after the turn-in, and a Prison Cell Key route to High Interrogator Gerstahn. Encounter and spawn markers stay on the map when changing routes. Use the Floor bar to isolate levels or cut away upper geometry.
 
-Numbered mob badges show how many spawns share a CMaNGOS aggro link or formation. Hover or tap for the composition.
-Mobs fade in as you zoom (elites from 1.5 px a yard, normal trash from 2.5), and while they fade in, nearby
-packs fold into one badge. Normal trash starts hidden: tick Normal trash to show it. Elite trash and
-Spawn points have their own boxes, and Simplify hides all three plus the side ways. Hovering anything fades the rest;
-clicking a stop highlights the leg from the stop before it (or the entrance) and dims the dungeon outside it. Esc or a
-click on empty map clears it.
-A path drawn dashed and faint runs under an upper floor; it turns solid when Elevation cuts that floor away.
-Hovering a stop keeps its own level of the route bright and shows lines to Classic reference spawns matched by name.
-Props hides the doodads (chains, banners, cages, crates).
-Platform edges, wall tops and silhouettes get a dark outline (from the depth buffer); `?edges=0` turns it off.
-Route stretches, stops and mobs hidden behind walls from the current view draw faint (x-ray, from the depth buffer).
-Walls off drops the buildings' steep faces, leaving outlined floors. `npm run report` lists route segments that
-cross a wall at chest height; the gate test fails if solid crossings rise above today's count.
-The extract re-paths route segments that cross a wall or leave the floor: a grid walk over the floors that
-refuses steps through walls (`build/repath.ts`), so the drawn route can bend away from Twinmap's straight lines.
-Spawns without a recorded group appear as individual markers. Amber route dots indicate a sampled lava crossing,
-and gray route dots indicate missing or unconfirmed floor support.
+Numbered mob badges show how many spawns share a CMaNGOS aggro link or formation. Hover or tap for the composition. Mobs fade in as you zoom (elites from 1.5 px/yd, normal trash from 2.5), and nearby packs fold into one badge while zoomed out. Normal trash starts hidden; tick Normal trash to show it. Clicking a stop highlights the precomputed leg from the previous stop (or entrance) and dims the dungeon outside it. Esc or a click on empty map clears it.
 
-Viewer URL parameter: `?at=<u>,<v>,<zoom>[,<tilt>]` opens on a point in map yards, zoom in pixels a yard, tilt in
-degrees, e.g. `/?at=17725,17175,6`. For screenshots; Reset view goes back to the whole dungeon.
+Paths drawn dashed and faint run under an upper floor or earlier pass of a self-crossing; they turn solid when the floor cut removes that upper floor. Route stretches, stops, and mobs hidden behind walls from the current camera draw faint (GPU depth-buffer x-ray). Platform edges, wall tops, and silhouettes get a dark outline (`?edges=0` turns it off). Props hides doodads, and Walls off drops steep faces to leave outlined floors.
 
-Viewer controls: drag pans, the wheel zooms at the cursor, right-drag (or shift-drag) tilts and turns. The Floor
-dropdown is provisional: areas come from map position (same split as `build/report.ts`), not real floor layers.
+Viewer URL parameters:
+- `?map=36|230|429` — select dungeon.
+- `?at=<u>,<v>,<zoom>[,<tilt>]` — open on a point in map yards, zoom in px/yd, tilt in degrees, e.g. `/?at=17725,17175,6`.
+- `?author=1` — enable the dev/editor guide-authoring panel (`Alt+Click` copies raycast `[u, v, h]` coordinates; panel drops guide points, bridges, and jumps as JSON for `data/guides/i<map>.json`).
+
+Viewer controls: drag pans, wheel zooms at the cursor, right-drag (or shift-drag) tilts and turns.
 
 ## Setup
 
 1. `npm ci`
-2. A clean Twinmap checkout at the pinned commit (`build/twinmap.pin`):
-   ```sh
-   git clone --no-checkout ../twinmap-forever .cache/twinmap
-   git -C .cache/twinmap checkout "$(cat build/twinmap.pin)"
-   ```
-3. Every command below needs `TWINMAP=.cache/twinmap` (or `export TWINMAP=.cache/twinmap` once per shell).
+2. Place dumped dungeon assets under `public/data/` (`buildings/*.bin`, `buildings/tex/`, `buildings/m2/`, and per-map `i<map>/buildings.json`, `props.json`, `props/`, `heights/`, `levels/`, `ground/`). Optional raw WMO group (`*.wmo` + `placement.json`) or Wavefront `collision.obj` dumps under `.cache/dumps/i<map>/` are automatically converted to `collision.bin` (`COL1`) on extract.
 
 ## Commands
 
-| Command | What it does | Time |
-|---|---|---|
-| `npm run extract` | Game files + classic-db -> `public/data/` (geometry, ground, route with heights, spawns). Fails on any missing asset. | ~5 s (first run also downloads the 13 MB classic-db dump) |
-| `npm run report` | Reports Classic spawn import, overlay marker associations, mesh proximity, and route gaps. Creates the Deadmines observation log if absent. | ~3 s |
-| `npm test` | Parser tests and the gate tests on the real export (needs `npm run extract` first). | ~1 s |
-| `npm run dev` | Vite on localhost. Open `/` for the viewer, `/debug.html` for the check page. Restart it after an extract (Vite does not notice `public/data` being replaced). | |
-| `npm run build` | Type-check and build to `dist/`. | |
+| Command | What it does |
+|---|---|
+| `MAP=36\|230\|429\|all npm run routes` | Builds/caches a tiled Recast navmesh (`recast-navigation`, offline `devDependency`) and routes rough guides from `data/guides/i<map>.json` into precomputed v2 `public/data/i<map>/route.json`. |
+| `MAP=36\|230\|429\|all npm run extract` | Rebuilds `spawns.json`, `objects.json`, precomputed `route.json`, `floating.json`, optional `collision.bin`, and `export-report.json` from locally dumped assets + CMaNGOS classic-db. |
+| `MAP=36\|230\|429 npm run report` | Reports Classic spawn import, overlay marker associations, mesh proximity, gaps, and wall crossings. |
+| `npm test` | Runs parser, geometry, navmesh, and route quality gate tests (wall crossings, multi-height terrain clipping, max slope/step, gaps, breaks, floor support). |
+| `npm run dev` | Starts Vite on localhost (`/` for viewer, `/debug.html` for bare height-colored check view). Reload after rebuilding `public/data/`. |
+| `npm run build` | Type-checks, bundles to `dist/`, checks route stroke styling against `DESIGN.md`, and verifies zero routing/WASM code ships in the browser bundle. |
 
 ### Options (environment variables)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TWINMAP` | `../twinmap-forever` | Twinmap checkout to load the build code from. Must be clean and at the pinned commit. |
-| `WOW_DIR` | `./World of Warcraft` | Game folder (the one with `.build.info`). |
-| `MAP` | `36` | Map id. Use `230` for Blackrock Depths. |
+| `MAP` | `36` | Map ID, comma-separated list (`36,230,429`), or `all`. |
+| `SOURCE_DIR` | `public/data` | Local asset root containing dumped dungeon geometry. |
+| `DUMP_DIR` | `.cache/dumps` | Optional raw collision dump root (`.cache/dumps/i<map>/collision.obj` or `*.wmo` + `placement.json`). |
 
 ### Examples
 
 ```sh
-TWINMAP=.cache/twinmap npm run extract
-MAP=230 TWINMAP=.cache/twinmap npm run extract
-TWINMAP=.cache/twinmap npm test
-TWINMAP=.cache/twinmap npm run report
-MAP=230 TWINMAP=.cache/twinmap npm run report
-npm run dev   # then http://localhost:5173/ (viewer) or /debug.html
+MAP=all npm run routes
+MAP=all npm run extract
+npm test
+MAP=230 npm run report
+npm run build
+npm run dev
 ```
 
-### debug.html parameters
+### `debug.html` parameters
 
-`debug.html?zoom=1.8&cx=17700&cz=17200` and so on:
+`debug.html?map=230&zoom=1.8&cx=17300&cz=16500`:
 
 | Param | Default | Meaning |
 |---|---|---|
-| `map` | 36 | Dungeon map ID. |
-| `zoom` | 1 | Scale over the whole dungeon. |
-| `cx`, `cz` | dungeon centre | Point looked at, in map yards (u, v). |
-| `tilt`, `turn` | 0 | Degrees from straight down, and round the vertical. |
-| `cut` | route top + 12 | Shell line: everything above it is hidden. |
-| `ground`, `props`, `route`, `open` | 1 | 0 hides the ground / props / route, or draws down-facing surfaces. |
-| `spawns` | 0 | 1 draws classic-db spawns as cyan dots. |
-| `xray` | 0 | 1 draws the route through the geometry. |
-
-Colours run blue (low) to red (high). Route: white main line, pink side ways, orange interpolated gaps, red stops.
-
-Checks: `npm test` (data and geometry), `npm run build` (typecheck).
+| `map` | `36` | Dungeon map ID. |
+| `zoom` | `1` | Scale over the whole dungeon. |
+| `cx`, `cz` | dungeon centre | Point looked at, in map yards `(u, v)`. |
+| `tilt`, `turn` | `0` | Degrees from straight down, and around the vertical. |
+| `cut` | `route.top + 12` | Shell line: everything above it is hidden. |
+| `ground`, `props`, `route`, `open` | `1` | `0` hides ground/props/route or draws down-facing surfaces. |
+| `spawns` | `0` | `1` draws classic-db spawns as cyan dots. |
+| `xray` | `0` | `1` draws the route through geometry. |
 
 ## Output (`public/data/`)
 
-Twinmap's own layout and formats (see Twinmap `shared/buildings.ts`, `shared/props.ts`):
-
 ```
-buildings/<file>.bin      dungeon building meshes (deflated); buildings/tex/ textures; buildings/m2/ prop models
-i36/export-report.json    game build, Twinmap pin, failed/absent reads, every file, spawn stats, route gaps
-i36/buildings.json        where the buildings stand
-i36/props.json, props/    prop copies by block
-i36/heights/, levels/, ground/, ground.json   the ground
-i36/route.json            route: lines (main / side, u v pairs, a height per point, gap indices), stops, top
-i36/spawns.json           classic-db spawns (see below)
-i36/objects.json          classic-db objects to use: levers, locks, and the doors each opens or closes (build/objects.ts)
-i36/floating.json         building pieces floating over the route, left out (build/floating.ts)
-i230/                     same per-dungeon layout for Blackrock Depths, with no outdoor ground blocks
+buildings/<file>.bin        dungeon building meshes (deflated); buildings/tex/ textures; buildings/m2/ prop models
+i<map>/buildings.json       placed building transforms
+i<map>/props.json, props/   prop instances by block
+i<map>/heights/, levels/, ground/, ground.json   outdoor terrain (where present)
+i<map>/collision.bin        optional raw WMO/OBJ collision mesh (COL1, build-time only)
+i<map>/route.json           precomputed v2 route: variants, <=2 yd 3D vertices, cover[], SegFlag bitmasks, bound stops
+i<map>/spawns.json          classic-db reference spawns
+i<map>/objects.json         classic-db interactables (levers, locks, toggled doors)
+i<map>/floating.json        detached overhead building pieces excluded from view
+i<map>/export-report.json   asset & route diagnostics
 ```
-
-`spawns.json` entries: `guid` (spawn identity), `entry` (creature), `name` (`A or B` for random-entry spawns),
-`minLevel`, `maxLevel`, `rank`, world `x y z`, map `u v`, `movement` (0 still, 1 wanders `wander` yards, 2 patrol),
-`choices`, `pool`, `events`, `group`, `pack`, `hidden`, `unresolved`, `source`, `verified`.
 
 ## Coordinates
 
-- Game world: x north, y west, z up (yards).
-- Map yards (Twinmap's): `u = 17066.667 - y` (east), `v = 17066.667 - x` (south), height = z. 17066.667 = 32 blocks of 533.333 yards.
-- three.js: `x = u`, `y = height`, `z = v`. North is -z (up on screen in the top-down view).
-- Building and prop placements in Twinmap's output are already in these axes; a building turns round y by its `turn`.
+- Game world: `x` north, `y` west, `z` up (yards).
+- Map yards: `u = 17066.667 - y` (east), `v = 17066.667 - x` (south), `h = z`. (`17066.667 = 32 × 533.333` yd.)
+- Three.js: `x = u`, `y = h`, `z = v`. North is `-z` (up on screen in top-down view).
 
-The coordinate transform test in `build/gate.test.ts` checks that 8 Classic reference boss markers land within
-0.1 yd of an exported mesh surface. The report measures the proximity of all Deadmines reference markers to the
-exported mesh.
+## How Routes Are Built Offline
 
-## How the export is kept honest
+1. **Geometry ingestion (`build/geometry.ts`):** Loads placed building triangles, outdoor terrain (with hole masks), optional `collision.bin`, and declarative bridge patches from `data/guides/i<map>.json`.
+2. **Tiled Recast navmesh (`build/router/navmesh.ts`):** Builds and caches (`.cache/navmesh/`) a 3D voxelized navigation mesh tuned to WoW dungeon geometry (`cs = 0.25 yd`, `ch = 0.15 yd`, `55°` max slope, `1.2 yd` max step-up, `1.8 yd` head clearance, `0.5 yd` agent radius).
+3. **Loose guide-biased 3D routing (`build/router/guide-router.ts`):** Resolves stop anchors onto connected 3D navmesh decks and runs guide-biased A\* over the polygon graph, treating Forever Dungeon Routes' 2D `(u, v)` polylines strictly as a soft capped attraction prior so paths freely deviate around walls, stairs, and narrow spaces.
+4. **Clearance-aware smoothing & pre-baking (`build/router/smooth.ts`, `build/router/prebake.ts`):** Runs inset-portal funnel smoothing (centering paths in corridors/doorways/stairs), samples exact 3D `h` from Recast's detail mesh every `<= 2 yd`, and precomputes `cover[]`, self-crossing flags, hazard flags, and stop vertex bindings into `route.json`.
 
-- Twinmap's makers swallow read errors; `extract` logs every failed or absent read and checks every referenced file exists.
-- On a fresh folder Twinmap's `makeBuildings` deletes `buildings/` (prop models included) when it has no `format.json`;
-  `extract` writes that marker first.
-- Route heights: each point is walked from the entrance on the walkable surfaces (Twinmap `shared/floors.ts` plus the
-  ground), within a climb limit; points out of reach are flagged gaps with an interpolated height. Stops sit on the
-  surface at the stop; the pin height only picks between stacked decks.
-- Top-down view: down-facing surfaces of dungeon buildings are dropped (as Twinmap's `openTop`), props taller than 60
-  yards (floor-to-ceiling rock) are dropped, and everything above the shell line (highest walked height + 12) is hidden.
-  Known limits: stalactites of the main dungeon mesh hang below the shell line and block tilted views; the outer
-  shell of the cannon room's roof (between the tunnel and the cove's walkway) covers the route under it.
+## Data Sources and Licences
 
-## Data sources and licences
+- Geometry: dumped from your own local game files. Build-time only, not redistributed.
+- Route guides (`data/guides/i<map>.json`): derived from Forever Dungeon Routes (MIT, Checkov23), plus declarative BRD key-run variants following the [Detention Block guide](https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic).
+- Spawns & door scripts: CMaNGOS classic-db, commit `04bc476` (GPL-3.0; contains Blizzard material). Record direct Forever observations in `docs/spawn-verification.md`.
 
-- Geometry: your own game files, via Twinmap (GPL-3.0). Build-time only, not redistributed.
-- Route: Forever Dungeon Routes (MIT, Checkov23), via Twinmap `shared/dungeon-routes.ts`.
-- Blackrock Depths key runs follow the quest and room order in the [Detention Block guide](https://www.wowhead.com/classic/guide/classic-wow-blackrock-depths-detention-block-dungeon-strategy-wow-classic). Their connectors were traced against the exported floor mesh, using the Classic database location for the shrine.
-- Spawns: CMaNGOS classic-db, commit 04bc476 (GPL-3.0; contains Blizzard material). These WoW 1.12 records supply
-  the reference markers. Record direct Forever observations in `docs/spawn-verification.md`.
-
-Keep the site private: the output contains Blizzard assets.
-
-## Common errors
-
-| Message | Fix |
-|---|---|
-| `TWINMAP has uncommitted changes` / `TWINMAP is at ..., pinned is ...` | Use the clean clone from Setup and set `TWINMAP=.cache/twinmap`. |
-| `TWINMAP=... is not a git checkout` | Wrong path in `TWINMAP`. |
-| `no WoW: Forever install found` | Set `WOW_DIR` to the folder holding `.build.info`. |
-| `missing: [...]` and exit 1 | The export is incomplete. Read `.cache/export/i<map>/export-report.json` (`failedReads` names encrypted or unreadable files). |
-| `curl: ... 404` while downloading | The classic-db pin moved or GitHub is unreachable; download `Full_DB/ClassicDB_1_12_1_z2815.sql.gz` at the pinned commit into `.cache/classic-db/`. |
-| `no export: run npm run extract` | Tests and report need the export first. |
-| Blank page or stuck on "Loading", `buildings.json: 404` in the console | Restart `npm run dev` after an extract. |
+Keep the site private: `public/data/` contains Blizzard assets.
