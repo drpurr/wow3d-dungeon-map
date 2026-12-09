@@ -549,17 +549,20 @@ const gather = new THREE.Points(gatherGeometry, new THREE.ShaderMaterial({
       vec2 cell = vec2(mod(slot, grid.x), floor(slot / grid.x));
       gl_Position = vec4((cell + 0.5) / grid * 2.0 - 1.0, 0.0, 1.0);
       gl_PointSize = 1.0; }`,
-  // hidden: the scene is over 1.5 yd nearer than the probe (ortho depth spans the camera's 10000 yd)
+  // hidden: encode occlusion depth gap in 0..80 yd when the scene is over 1.5 yd nearer than the probe
   fragmentShader: `uniform sampler2D depth; varying vec3 at;
     void main(){
       bool on = all(greaterThan(at.xy, vec2(0.0))) && all(lessThan(at.xy, vec2(1.0)));
-      gl_FragColor = vec4(on && (at.z - texture2D(depth, at.xy).r) * 10000.0 > 1.5 ? 1.0 : 0.0, 0.0, 0.0, 1.0); }`,
+      float gap = (at.z - texture2D(depth, at.xy).r) * 10000.0;
+      gl_FragColor = vec4(on && gap > 1.5 ? clamp(gap / 80.0, 1.0 / 255.0, 1.0) : 0.0, 0.0, 0.0, 1.0); }`,
 }))
 gather.frustumCulled = false
 const gatherScene = new THREE.Scene()
 gatherScene.add(gather)
 let hidden: Uint8Array = new Uint8Array(GW * GH * 4), reading = false
-const behind = (i: number | undefined): boolean => i !== undefined && hidden[i * 4]! > 127
+const buryDepth = (i: number | undefined): number => (i === undefined ? 0 : (hidden[i * 4]! / 255) * 80)
+const behind = (i: number | undefined): boolean => i !== undefined && hidden[i * 4]! > 0
+const ROUTE_ALPHA = 0.8, BURY_HIDE = 22, GHOST_HIDE = 25
 function readHidden(): void {
   if (reading) return
   reading = true
@@ -659,7 +662,7 @@ function draw(): void {
   ctx.lineJoin = 'round'
   hits = []
 
-  const routeA = keep ? 0.25 : 1
+  const routeA = (keep ? 0.25 : 1) * ROUTE_ALPHA
   // a focused stop keeps its own level of the route bright (BRD's two levels split at deck)
   const focusStop = keep && MAP === 230 ? allStops.find((s) => keep.has(s.name)) : undefined
   const focusBand = focusStop ? focusStop.h < deck : null
@@ -670,10 +673,12 @@ function draw(): void {
     const runs: { s: string; points: [number, number][]; h: number }[] = []
     for (const l of activeLines()) {
       const first = lineProbe.get(l), seen = (k: number): boolean => first === undefined || !behind(first + k - 1) || !behind(first + k)
+      const deeplyBuried = (k: number): boolean => first !== undefined && buryDepth(first + k - 1) > BURY_HIDE && buryDepth(first + k) > BURY_HIDE
       const style = (k: number): string => {
         const mid = (l.h[k - 1]! + l.h[k]!) / 2, mu = (l.at[k * 2 - 2]! + l.at[k * 2]!) / 2, mv = (l.at[k * 2 - 1]! + l.at[k * 2 + 1]!) / 2
         if (!onDeck(mid, mu, mv)) return 'hidden'
-        if (floorA(mid, mu, mv) < 1) return 'ghost'
+        if (floorA(mid, mu, mv) < 1) return b.lo - 1 - mid > GHOST_HIDE ? 'hidden' : 'ghost'
+        if (deeplyBuried(k)) return 'hidden'
         const base = routeSegmentStyle(l, k, MAP === 230 && mid < deck)
         if (base === 'lava' || base === 'gap') return base
         if (base === 'side') return seen(k) ? base : 'side-behind'
@@ -691,9 +696,10 @@ function draw(): void {
       }
     }
     for (const { s: style, points, h } of runs.sort((a, b) => a.h - b.h)) {
+      const ghostFade = style === 'ghost' ? Math.min(1, ghost * 1.15) * (b.lo > -1e8 ? Math.exp(-Math.max(0, b.lo - 1 - h) * 0.035) : 1) : ghost
       drawRouteRun(ctx, points, style, {
-        alpha: focusBand === null ? routeA : (h < deck) === focusBand ? 1 : 0.25,
-        ghost,
+        alpha: focusBand === null ? routeA : ((h < deck) === focusBand ? 1 : 0.25) * ROUTE_ALPHA,
+        ghost: ghostFade,
         bold: state.floor >= 0 || state.area >= 0,
         arrows: MAP === 230,
       })

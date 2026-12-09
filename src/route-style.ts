@@ -20,7 +20,7 @@ export function drawRouteRun(
   ctx.lineJoin = 'round'
   const under = style.endsWith('-under'), hid = style.endsWith('-behind'), s = style.replace(/-(under|behind)$/, '')
   ctx.globalAlpha = options.alpha
-  if (under) ctx.globalAlpha *= 0.55
+  if (under) ctx.globalAlpha *= 0.6875
   if (s === 'ghost') {
     ctx.globalAlpha *= options.ghost
     ctx.setLineDash([])
@@ -31,21 +31,21 @@ export function drawRouteRun(
     ctx.stroke()
     return
   }
-  if (hid) ctx.globalAlpha *= 0.35
+  if (hid) ctx.globalAlpha *= 0.5625
   ctx.beginPath()
   points.forEach(([x, y], j) => {
     j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)
   })
   if (s === 'main' || s === 'lower') {
-    ctx.setLineDash(under ? [5, 5] : hid ? [3, 5] : [])
+    ctx.setLineDash(under ? [5, 5] : hid ? [4, 5] : [])
     const bold = options.bold ? 1.5 : 0
     ctx.strokeStyle = C.crust
-    ctx.lineWidth = 7 + bold * 2
+    ctx.lineWidth = under ? 5.5 : hid ? 5 : 7 + bold * 2
     ctx.stroke()
     ctx.strokeStyle = s === 'main' ? C.mauve : C.sapph
-    ctx.lineWidth = 3.5 + bold
+    ctx.lineWidth = under ? 3 : hid ? 2.5 : 3.5 + bold
   } else if (s === 'side') {
-    ctx.globalAlpha *= 0.7
+    ctx.globalAlpha *= 0.8125
     ctx.setLineDash([6, 5])
     ctx.strokeStyle = C.lav
     ctx.lineWidth = 2

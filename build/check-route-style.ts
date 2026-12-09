@@ -19,15 +19,15 @@ function lineSpec(label: string) {
 const cases = [
   ['main', 'Main route', 1],
   ['lower', 'BRD lower route', 1],
-  ['side', 'Side route', 0.7],
+  ['side', 'Side route', 0.8125],
   ['gap', 'Gap or break', 1],
   ['lava', 'Lava', 1],
   ['ghost', 'Faded floor or area', 0.35],
-  ['main-under', 'Main route', 0.55, [5, 5]],
-  ['lower-under', 'BRD lower route', 0.55, [5, 5]],
-  ['main-behind', 'Main route', 0.35, [3, 5]],
-  ['lower-behind', 'BRD lower route', 0.35, [3, 5]],
-  ['side-behind', 'Side route', 0.35 * 0.7],
+  ['main-under', 'Main route', 0.6875, [5, 5]],
+  ['lower-under', 'BRD lower route', 0.6875, [5, 5]],
+  ['main-behind', 'Main route', 0.5625, [4, 5]],
+  ['lower-behind', 'BRD lower route', 0.5625, [4, 5]],
+  ['side-behind', 'Side route', 0.5625 * 0.8125],
 ] as const
 
 type Point = [number, number]
@@ -91,9 +91,15 @@ if (existsSync(assetsDir)) {
 
 // Exercise rare styles even when the exported routes have no matching segments.
 for (const [style, label, alpha, dash] of cases) {
-  const expected = lineSpec(label).map((stroke) => ({ ...stroke, dash: dash ? [...dash] : stroke.dash }))
+  const under = style.endsWith('-under'), hid = style.endsWith('-behind')
+  const base = lineSpec(label)
+  const expected = base.map((stroke, i) => ({
+    ...stroke,
+    width: (under || hid) && base.length === 2 ? (under ? (i === 0 ? 5.5 : 3) : (i === 0 ? 5 : 2.5)) : stroke.width,
+    dash: dash ? [...dash] : stroke.dash,
+  }))
   check([[0, 0], [12, 6]], style, expected, alpha, false, style)
-  if (expected.length === 2) {
+  if (expected.length === 2 && !under && !hid) {
     check([[0, 0], [12, 6]], style, expected.map((stroke, i) => ({ ...stroke, width: i === 0 ? 10 : 5 })), alpha, true, `${style} with floor or area selected`)
   }
 }
