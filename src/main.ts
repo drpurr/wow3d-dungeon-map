@@ -61,8 +61,113 @@ void fetch(`${DATA}/maps.json`)
     dungeon.value = String(MAP)
     const chosen = dungeon.selectedOptions[0]?.text
     if (chosen) applyTitle(chosen)
+    buildPicker()
   })
   .catch(() => {})
+
+// Level ranges from the table in DUNGEONS.md, keyed by map id.
+const LEVELS: Record<number, [number, number]> = {
+  3065: [13, 18], 389: [13, 18], 2999: [15, 20], 43: [15, 25], 36: [18, 23], 33: [22, 30], 34: [22, 30], 2998: [24, 29],
+  48: [24, 32], 2959: [28, 33], 189: [28, 45], 90: [29, 38], 47: [30, 40], 3039: [40, 45], 129: [40, 50], 70: [42, 52],
+  209: [44, 54], 349: [45, 57], 109: [50, 60], 230: [52, 60], 229: [55, 60], 429: [58, 60], 289: [58, 60], 329: [58, 60],
+}
+/** Raids in release order. */
+const RAIDS = [409, 249, 469, 309, 509, 531, 533]
+const pickBtn = $('dungeon-btn'), pickPop = $('dungeon-pop'), pickSearch = $<HTMLInputElement>('dungeon-search'), pickList = $('dungeon-list')
+let pickActive = -1
+const pickVisible = (): HTMLElement[] => [...pickList.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')]
+const setPickActive = (i: number): void => {
+  const v = pickVisible()
+  v.forEach((e) => e.classList.remove('active'))
+  pickActive = Math.max(0, Math.min(i, v.length - 1))
+  const el = v[pickActive]
+  if (!el) return pickSearch.removeAttribute('aria-activedescendant')
+  el.classList.add('active')
+  pickSearch.setAttribute('aria-activedescendant', el.id)
+  el.scrollIntoView({ block: 'nearest' })
+}
+const filterPicker = (): void => {
+  const q = pickSearch.value.trim().toLowerCase()
+  for (const g of pickList.children as HTMLCollectionOf<HTMLElement>) {
+    let any = false
+    for (const o of g.querySelectorAll<HTMLElement>('[role="option"]')) any = !(o.hidden = !!q && !o.dataset.name!.includes(q)) || any
+    g.hidden = !any
+  }
+  setPickActive(0)
+}
+const openPicker = (open: boolean, refocus = false): void => {
+  pickPop.hidden = !open
+  pickBtn.setAttribute('aria-expanded', String(open))
+  if (open) {
+    pickSearch.value = ''
+    filterPicker()
+    setPickActive(pickVisible().findIndex((e) => e.dataset.id === dungeon.value))
+    pickSearch.focus()
+  } else if (refocus) pickBtn.focus()
+}
+const choosePick = (id: string | undefined): void => {
+  openPicker(false, true)
+  if (!id || id === dungeon.value) return
+  dungeon.value = id
+  dungeon.dispatchEvent(new Event('change'))
+}
+/** Rebuilds the list from the hidden <select>: level brackets by lowest level, then raids. */
+function buildPicker(): void {
+  const groups = new Map<number, { id: number; name: string; lv?: [number, number] }[]>()
+  for (const o of dungeon.options) {
+    const id = Number(o.value), lv = LEVELS[id], r = RAIDS.indexOf(id)
+    const key = r >= 0 ? 1000 : lv ? (lv[0] <= 20 ? 20 : Math.ceil(lv[0] / 10) * 10) : 999
+    groups.set(key, [...(groups.get(key) ?? []), { id, name: o.text, lv }])
+  }
+  const range = (lv: [number, number]): string => `${lv[0]}\u2013${lv[1]}`
+  pickList.replaceChildren(...[...groups].sort((a, b) => a[0] - b[0]).map(([key, items]) => {
+    if (key === 1000) items.sort((a, b) => RAIDS.indexOf(a.id) - RAIDS.indexOf(b.id))
+    else items.sort((a, b) => (a.lv?.[0] ?? 0) - (b.lv?.[0] ?? 0) || (a.lv?.[1] ?? 0) - (b.lv?.[1] ?? 0) || a.name.localeCompare(b.name))
+    const head = key === 1000 ? 'Raids' : key === 999 ? 'Other' : range([key === 20 ? Math.min(...items.map((i) => i.lv![0])) : key - 9, key])
+    const g = document.createElement('div')
+    g.className = 'dg-group'
+    g.setAttribute('role', 'group')
+    g.setAttribute('aria-label', head)
+    const h = document.createElement('div')
+    h.className = 'dg-head'
+    h.setAttribute('aria-hidden', 'true')
+    h.textContent = head
+    g.append(h, ...items.map((it) => {
+      const o = document.createElement('div')
+      o.id = `dg-${it.id}`
+      o.setAttribute('role', 'option')
+      o.setAttribute('aria-selected', String(String(it.id) === dungeon.value))
+      o.dataset.id = String(it.id)
+      o.dataset.name = it.name.toLowerCase()
+      const n = document.createElement('span'), l = document.createElement('span')
+      n.textContent = it.name
+      l.className = 'dg-lv'
+      l.textContent = it.lv ? range(it.lv) : ''
+      o.append(n, l)
+      return o
+    }))
+    return g
+  }))
+  $('dungeon-cur').textContent = dungeon.selectedOptions[0]?.text ?? title
+}
+buildPicker()
+pickBtn.addEventListener('click', () => openPicker(pickPop.hidden === true))
+pickSearch.addEventListener('input', filterPicker)
+pickSearch.addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 }[e.key]
+  if (step) setPickActive(pickActive + step)
+  else if (e.key === 'Enter') choosePick(pickVisible()[pickActive]?.dataset.id)
+  else if (e.key === 'Escape') openPicker(false, true)
+  else return
+  e.preventDefault()
+})
+pickList.addEventListener('click', (e) => {
+  const o = (e.target as HTMLElement).closest<HTMLElement>('[role="option"]')
+  if (o) choosePick(o.dataset.id)
+})
+document.addEventListener('pointerdown', (e) => {
+  if (!pickPop.hidden && !$('dungeon-pick').contains(e.target as Node)) openPicker(false)
+})
 const ctx = ui.getContext('2d')!
 
 const json = async <T>(url: string): Promise<T> => {

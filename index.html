@@ -25,7 +25,22 @@
   .tag { display: inline-flex; align-items: center; font-size: 11px; letter-spacing: 0.02em; padding: 3px 10px; border-radius: 6px; background: var(--n800); color: var(--n100); }
   select { width: 100%; min-height: 36px; padding: 5px 28px 5px 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--mantle); border: 1px solid var(--divider); border-radius: var(--radius-md); }
   select:hover { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
-  #dungeon { min-height: 44px; }
+  #dungeon-pick { position: relative; }
+  #dungeon-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 5px 10px; font: inherit; font-size: 13px; text-align: left; color: var(--text); background: var(--mantle); border: 1px solid var(--divider); border-radius: var(--radius-md); cursor: pointer; }
+  #dungeon-btn:hover { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+  #dungeon-btn[aria-expanded="true"] { border-color: var(--accent); }
+  #dungeon-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 10; width: 300px; max-width: calc(100vw - 24px); display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-md); border: 1px solid var(--divider); background: var(--crust); box-shadow: var(--shadow-md); }
+  .dg-search { display: flex; align-items: center; gap: 8px; margin: 8px; padding: 6px 10px; color: var(--sub0); border: 1px solid var(--divider); border-radius: var(--radius-md); }
+  .dg-search:focus-within { border-color: var(--accent); }
+  .dg-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 13px; }
+  #dungeon-list { max-height: min(60vh, 460px); overflow-y: auto; border-top: 1px solid var(--divider); }
+  .dg-group + .dg-group { border-top: 1px solid var(--divider); }
+  .dg-head { padding: 8px 14px 2px; font-size: 13px; font-weight: 600; }
+  #dungeon-list [role="option"] { display: flex; justify-content: space-between; gap: 12px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  #dungeon-list [role="option"]:hover, #dungeon-list .active { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  #dungeon-list [aria-selected="true"] { background: var(--accent); color: var(--crust); }
+  .dg-lv { color: var(--sub0); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  [aria-selected="true"] .dg-lv { color: inherit; }
   #controls [hidden], #legend [hidden] { display: none !important; }
   #controls > label:not(.check), #route-controls label { display: grid; gap: 6px; font-size: 13px; }
   #route-controls { display: grid; gap: 8px; max-width: 220px; }
@@ -69,11 +84,18 @@
   <div id="controls" class="panel">
     <div style="display:flex;flex-direction:column;gap:2px">
       <h1 id="dungeon-name">Dungeon route map</h1>
-      <select id="dungeon" aria-label="Dungeon">
-        <option value="36">The Deadmines</option>
-        <option value="230">Blackrock Depths</option>
-        <option value="429">Dire Maul</option>
-      </select>
+      <div id="dungeon-pick">
+        <select id="dungeon" aria-label="Dungeon" hidden>
+          <option value="36">The Deadmines</option>
+          <option value="230">Blackrock Depths</option>
+          <option value="429">Dire Maul</option>
+        </select>
+        <button id="dungeon-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Dungeon"><span id="dungeon-cur"></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div id="dungeon-pop" hidden>
+          <label class="dg-search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="dungeon-search" type="search" placeholder="Search" autocomplete="off" role="combobox" aria-label="Search dungeons" aria-controls="dungeon-list" aria-expanded="true" aria-autocomplete="list"></label>
+          <div id="dungeon-list" role="listbox" aria-label="Dungeon"></div>
+        </div>
+      </div>
     </div>
     <div style="display:flex;flex-direction:column;gap:8px">
       <label class="check"><input type="checkbox" id="showRoute" checked><span>Show route</span></label>
