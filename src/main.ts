@@ -360,7 +360,7 @@ const rankLabel = (r: string): string => (r.includes('elite') ? 'Elite' : r === 
 // --- camera: orbit around a target on the ground, orthographic, zoom in pixels per yard ---
 const cam = { target: new THREE.Vector3(), zoom: 1, tilt: TILT, yaw: 0 }
 let W = 800, H = 500, dpr = 1
-const state = { showRoute: true, normal: false, elite: true, spawnPoints: true, simplify: false, area: -1, floor: -1, others: 'faded', adjacent: false }
+const state = { showRoute: true, normal: false, elite: false, spawnPoints: false, simplify: false, area: -1, floor: -1, others: 'faded', adjacent: false }
 /** The floor switch's fade: from, to and start time of the ghost strength. */
 const fade = { from: 1, to: 1, at: 0 }
 let selectedStop: string | null = null
@@ -935,6 +935,7 @@ const onChange = (id: string, f?: (el: HTMLInputElement) => void): void =>
     req()
   })
 onChange('showRoute', (el) => (state.showRoute = el.checked))
+d.props.visible = false
 onChange('showProps', (el) => (d.props.visible = el.checked))
 onChange('showWalls', (el) => {
   uniforms.walls.value = el.checked ? 1 : 0
