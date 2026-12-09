@@ -227,10 +227,13 @@ export function resolveStops(guide: GuideFile, nav: NavHandle, spawns: Spawn[]):
       if (direct && (sizes[comp[direct.polyId]!] ?? 0) >= 40) hit = direct
     }
     if (!hit) {
-      const large = nav.findColumn(ent.u, ent.v, 16).filter((c) => (sizes[comp[c.polyId]!] ?? 0) >= 40)
-      if (large.length) {
-        large.sort((a, b) => (sizes[comp[b.polyId]!] ?? 0) - (sizes[comp[a.polyId]!] ?? 0))
-        hit = large[0]!
+      for (const r of [16, 32]) {
+        const large = nav.findColumn(ent.u, ent.v, r).filter((c) => (sizes[comp[c.polyId]!] ?? 0) >= 40)
+        if (large.length) {
+          large.sort((a, b) => (sizes[comp[b.polyId]!] ?? 0) - (sizes[comp[a.polyId]!] ?? 0))
+          hit = large[0]!
+          break
+        }
       }
     }
     if (hit && (sizes[comp[hit.polyId]!] ?? 0) >= 40) preferredComps.add(comp[hit.polyId]!)

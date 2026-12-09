@@ -275,7 +275,7 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
 
 /** The blocks with ground heights, from the export report's file list. */
 async function groundBlocks(map: number): Promise<[number, number][]> {
-  const report = await json<{ files: string[] }>(`${DATA}/export-report.json`)
+  const report = await json<{ files: string[] }>(`${DATA}/i${map}/export-report.json`).catch(() => ({ files: [] as string[] }))
   const re = new RegExp(`^i${map}/heights/(\\d+)/(\\d+)\\.bin$`)
   return report.files.flatMap((f) => {
     const m = re.exec(f)

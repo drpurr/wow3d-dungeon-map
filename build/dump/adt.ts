@@ -1,6 +1,6 @@
 /** Modern WDT (MPHD/MAID/MODF) + split ADTs -> heights/, levels/6/, ground/, ground.json, props.json, props/<block>.bin
  * (read by src/scene.ts loadDungeon, groundPile, groundBlock and build/geometry.ts terrain/props). */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { decodeGroundDxt1, type TexKind } from './blp'
@@ -86,7 +86,7 @@ function alpha(mcal: Buffer, at: number, compressed: boolean, big: boolean): Uin
   return out
 }
 
-function heightsAndLevels(root: Buffer, file: string, mapDir: string, c: number, r: number): void {
+function heightsAndLevels(root: Buffer, file: string, mapDir: string, c: number, r: number): boolean {
   const heights = new Int16Array(SIDE * SIDE).fill(NONE), water = new Int16Array(SIDE * SIDE).fill(NONE), kinds = new Uint8Array(CELLS * CELLS)
   const top = chunks(root)
   let n = 0
@@ -143,6 +143,7 @@ function heightsAndLevels(root: Buffer, file: string, mapDir: string, c: number,
   }
   deflated(join(mapDir, 'heights', String(c), `${r}.bin`), Buffer.from(heights.buffer))
   deflated(join(mapDir, 'levels', '6', String(c), `${r}.bin`), Buffer.concat([Buffer.from(heights.buffer), Buffer.from(water.buffer), Buffer.from(kinds)]))
+  return heights.some((v) => v !== NONE && v !== 0) || water.some((v) => v !== NONE)
 }
 
 /** One tile's ground layers and mixes; adds usable textures to the pile. */
@@ -194,12 +195,13 @@ export function exportWdtAndAdts(casc: CascReader, wdtFdid: number, mapDir: stri
   if (wdtModf) modf(wdtModf, 2, seenWmo, true, result.wmos)
 
   const pile = new Map<number, Buffer[] | null>()
+  let anyNonZeroTerrain = false
   for (let i = 0; maid && i < 4096 && i * 32 + 32 <= maid.length; i++) {
     const rootId = maid.readUInt32LE(i * 32), objId = maid.readUInt32LE(i * 32 + 4), texId = maid.readUInt32LE(i * 32 + 12)
     const c = i % 64, r = Math.floor(i / 64)
     const root = rootId ? casc.read(rootId) : null
     if (!root) continue
-    heightsAndLevels(root, `ADT ${rootId}`, mapDir, c, r)
+    if (heightsAndLevels(root, `ADT ${rootId}`, mapDir, c, r)) anyNonZeroTerrain = true
     result.groundBlocks.push([c, r])
 
     const obj = objId ? casc.read(objId) : null
@@ -226,6 +228,10 @@ export function exportWdtAndAdts(casc: CascReader, wdtFdid: number, mapDir: stri
     writeFileSync(join(mapDir, 'ground.json'), JSON.stringify({ format: 1, textures: used.map(([f]) => f) }))
     // level by level: every texture's level 0, then every texture's level 1, ... (src/scene.ts pileLevel)
     deflated(join(mapDir, 'ground', 'textures.bin'), Buffer.concat(Array.from({ length: 9 }, (_, l) => used.map(([, lv]) => lv[l]!)).flat()))
+  } else if (!anyNonZeroTerrain && result.wmos.length > 0) {
+    // Discard blank flat h=0 untextured editor placeholder ADT grids underneath WMO dungeons (e.g. Hall of Thanes, Razorfen Downs)
+    for (const sub of ['heights', 'levels', 'ground']) rmSync(join(mapDir, sub), { recursive: true, force: true })
+    result.groundBlocks = []
   }
   return result
 }

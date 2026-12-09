@@ -56,7 +56,9 @@ describe('stackBands', () => {
     const hs = [...Array(30).fill(0), ...Array(30).fill(20), ...Array(30).fill(40)]
     expect(stackBands(hs).map((f) => [f.name, f.lo, f.hi])).toEqual([['Upper', 30.5, null], ['Middle', 10.5, 30.5], ['Lower', null, 10.5]])
   })
-  it('refuses clusters under 10 yd apart', () => {
-    expect(stackBands([...Array(30).fill(0), ...Array(30).fill(6)])).toEqual([])
+  it('refuses clusters under 10 yd apart unless minGap is relaxed', () => {
+    const hs = [...Array(30).fill(0), ...Array(30).fill(6)]
+    expect(stackBands(hs)).toEqual([])
+    expect(stackBands(hs, 4).map((f) => [f.name, f.lo, f.hi])).toEqual([['Upper', 3.5, null], ['Lower', null, 3.5]])
   })
 })

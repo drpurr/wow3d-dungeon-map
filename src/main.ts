@@ -6,6 +6,7 @@ import { DATA, loadDungeon, type Paint } from './scene'
 import { matchesEncounter } from './encounters'
 import { C, drawRouteRun, routeSegmentStyle } from './route-style'
 import { createAuthorHelper } from './author'
+import { stackBands } from '../build/router/bands'
 import { SegFlag, type PrecomputedLine, type PrecomputedRoute } from '../build/router/types'
 import type { Usable } from '../build/objects'
 
@@ -186,33 +187,72 @@ const scene = new THREE.Scene()
 const EDGES = new URLSearchParams(location.search).get('edges') !== '0'
 const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { samples: 4, depthTexture: new THREE.DepthTexture(1, 1) })
 const edgeQuad = new FullScreenQuad(new THREE.ShaderMaterial({
-  uniforms: { color: { value: sceneTarget.texture }, depth: { value: sceneTarget.depthTexture }, px: { value: new THREE.Vector2() }, range: { value: 10000 }, strength: { value: EDGES ? 0.75 : 0 } },
+  uniforms: { color: { value: sceneTarget.texture }, depth: { value: sceneTarget.depthTexture }, px: { value: new THREE.Vector2() }, range: { value: 10000 }, strength: { value: EDGES ? 0.75 : 0 }, slab: { value: 0 } },
   depthTest: false,
   depthWrite: false,
   blending: THREE.NoBlending,
   vertexShader: 'varying vec2 p; void main(){ p = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D color, depth; uniform vec2 px; uniform float range, strength; varying vec2 p;
+  fragmentShader: `uniform sampler2D color, depth; uniform vec2 px; uniform float range, strength, slab; varying vec2 p;
     float d(vec2 o){ return texture2D(depth, p + o * px).r * range; }
     void main(){
       vec4 c = texture2D(color, p);
       float m = d(vec2(0.0));
       float lap = abs(d(vec2(1.0, 0.0)) + d(vec2(-1.0, 0.0)) - 2.0 * m) + abs(d(vec2(0.0, 1.0)) + d(vec2(0.0, -1.0)) - 2.0 * m);
       float e = c.a > 0.0 ? smoothstep(0.8, 2.5, lap) : 0.0;
-      gl_FragColor = vec4(c.rgb * (1.0 - strength * e), c.a); }`,
+      vec4 outC = vec4(c.rgb * (1.0 - strength * e), c.a);
+      if (slab >= 1.0) {
+        for (int k = 1; k <= 7; k++) {
+          float fk = float(k);
+          if (fk > ceil(slab)) break;
+          vec2 q = vec2(0.0, fk);
+          vec4 cq = texture2D(color, p + q * px);
+          float dq = d(q), dp = d(vec2(0.0, fk - 1.0));
+          if (cq.a > 0.5 && dp - dq > 8.0 && m - dq > 8.0) {
+            float t = clamp((fk - 0.5) / slab, 0.0, 1.0);
+            vec3 rim = mix(mix(cq.rgb * 0.48, vec3(0.086, 0.086, 0.133), 0.45), vec3(0.055, 0.055, 0.09), t);
+            float cov = clamp(slab - fk + 1.0, 0.0, 1.0);
+            outC = outC.a > 0.0 ? vec4(mix(outC.rgb, rim, 0.92 * cov), outC.a) : vec4(rim * cov, cov);
+            break;
+          }
+        }
+      }
+      gl_FragColor = outC; }`,
 }))
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000)
 
-const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
+const uniforms = { lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, polish: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
 const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] }
 // focus: the xz box (x0, z0, x1, z1) of a selected stop's leg; everything outside it dims
-// below: the chosen floor's bottom; what lies under it fades to ghost (0: hidden)
-const DIMMED = `if (w.y < below || !inBox(w.xz)) { if (ghost <= 0.0) discard; c = mix(vec3(0.094,0.094,0.145), c, ghost); }
-  if (any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
-const AREA_OF = 'uniform float below, ghost, roof; uniform vec4 box; bool inBox(vec2 p){ return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)); }'
+// below: the chosen floor's bottom; with polish on, cuts get a 2px contour + AO rim and sink into abyssal fog below
+const AREA_OF = 'uniform float below, ghost, roof, polish; uniform vec4 box; bool inBox(vec2 p){ return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)); }'
 // the chosen floor's area loses what is over its roof; other areas fade whole (DIMMED)
 const OVER = '(w.y > cut || (w.y > roof && inBox(w.xz)))'
+const SLICE_TOP = `if (polish > 0.5) {
+  float dTop = (inBox(w.xz) ? min(cut, roof) : cut) - w.y, fw = max(1e-3, fwidth(w.y));
+  c *= mix(0.68, 1.0, smoothstep(0.0, 2.5, dTop));
+  c = mix(vec3(0.067, 0.067, 0.106), c, smoothstep(fw * 0.6, fw * 2.2, dTop));
+}`
+const DIMMED = `bool outBox = !inBox(w.xz); float drop = below - w.y;
+  if (polish > 0.5) {
+    if (!outBox && below > -1e8) c = mix(vec3(0.067, 0.067, 0.106), c, smoothstep(0.0, max(1e-3, fwidth(w.y) * 1.8), abs(drop)));
+    if (drop > 0.0 || outBox) {
+      if (ghost <= 0.0) {
+        if (outBox || drop > 5.5) discard;
+        float sink = smoothstep(0.0, 5.5, drop);
+        c = mix(c * 0.72, vec3(0.067, 0.067, 0.106), sink);
+        aOut *= 1.0 - sink;
+      } else {
+        float g = outBox ? ghost : ghost * exp(-max(0.0, drop) * 0.035);
+        c = mix(vec3(0.082, 0.082, 0.128), c, g);
+      }
+    }
+  } else if (drop > 0.0 || outBox) {
+    if (ghost <= 0.0) discard;
+    c = mix(vec3(0.094, 0.094, 0.145), c, ghost);
+  }
+  if (any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
 // The outer magma wall sits roughly 60 yards above the Lyceum and occludes its playable floor from above.
 const LYCEUM_CUT = MAP === 230 ? 'if (w.y > -76.0 && w.x > 17460.0 && w.x < 17620.0 && w.z > 15655.0 && w.z < 15770.0) discard;' : ''
 const VERTEX = `attribute float layer; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
@@ -227,7 +267,7 @@ function paint(p: Paint): THREE.Material {
       side: THREE.DoubleSide,
       vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
       fragmentShader: `uniform float cut, opacity; uniform vec3 color; uniform vec4 focus; varying vec3 w; ${AREA_OF}
-        void main(){ if (${OVER}) discard; ${LYCEUM_CUT} vec3 c = color; ${DIMMED} gl_FragColor = vec4(c, opacity); }`,
+        void main(){ if (${OVER}) discard; ${LYCEUM_CUT} vec3 c = color; float aOut = opacity; ${DIMMED} gl_FragColor = vec4(c, aOut); }`,
     })
   }
   if (p.ground) {
@@ -253,8 +293,14 @@ function paint(p: Paint): THREE.Material {
           vec3 c = own * (0.45 + 0.7*abs(normalize(n).y)) * 0.9;
           float hf = clamp((w.y-lo)/(hi-lo),0.0,1.0);
           c *= mix(vec3(0.62,0.68,0.85), vec3(1.0), hf); // low ground darker and cooler
+          if (polish > 0.5 && !gl_FrontFacing) {
+            float hatch = 0.9 + 0.1 * smoothstep(-0.15, 0.15, sin((w.x + w.z) * 1.6 + w.y * 2.2));
+            c = vec3(0.086, 0.086, 0.133) * hatch;
+          }
+          ${SLICE_TOP}
+          float aOut = 1.0;
           ${DIMMED}
-          gl_FragColor = vec4(c, 1.0); }`,
+          gl_FragColor = vec4(c, aOut); }`,
     })
   }
   const defines: Record<string, string> = {}
@@ -298,8 +344,10 @@ function paint(p: Paint): THREE.Material {
         float h = clamp((w.y-lo)/(hi-lo),0.0,1.0);
         vec3 c = mix(vec3(0.192,0.196,0.267), vec3(0.345,0.357,0.439), h) * light;
         #endif
+        ${SLICE_TOP}
+        float aOut = 1.0;
         ${DIMMED}
-        gl_FragColor = vec4(c,1.0); }`,
+        gl_FragColor = vec4(c, aOut); }`,
   })
 }
 
@@ -309,16 +357,16 @@ const [d, route, allSpawns, usables] = await Promise.all([loadDungeon(MAP, paint
 })
 scene.add(d.group)
 status.remove()
-const FLOOR_AREAS: FloorArea[] = (route.floors ?? []).map((a) => ({ ...a, floors: a.floors.map((f) => ({ name: f.name, lo: f.lo ?? -Infinity, hi: f.hi ?? Infinity })) }))
+const fullLines = route.variants.full?.lines ?? Object.values(route.variants)[0]?.lines ?? []
+const routeLines = Object.values(route.variants).flatMap((v) => v.lines)
+let FLOOR_AREAS: FloorArea[] = []
 /** Every floor of the map in picker order, with its area. */
-const floors = FLOOR_AREAS.flatMap((a) => a.floors.map((f, i) => ({ ...f, area: a, i, label: !a.name || a.floors.length === 1 ? f.name : `${a.name} · ${f.name}` })))
+let floors: { name: string; lo: number; hi: number; area: FloorArea; i: number; label: string }[] = []
 /** The wings the bar's arrows step through (none on a map with one unnamed area). */
-const areas = FLOOR_AREAS.filter((a) => a.name)
+let areas: FloorArea[] = []
 const spawns = allSpawns.filter((s) => !s.hidden)
 // invisible helper objects a script also toggles (collision stand-ins) are left out of the note
 const marks = usables.map((o) => ({ ...o, line1: `Interact: ${[...new Set(o.toggles.filter((t) => !/collision|dummy/i.test(t.name)).map((t) => `${t.action}s ${t.name}`))].join(', ')}`, line2: USE_NOTES[o.name] ?? 'Classic reference (DB script)' }))
-const fullLines = route.variants.full?.lines ?? Object.values(route.variants)[0]?.lines ?? []
-const routeLines = Object.values(route.variants).flatMap((v) => v.lines)
 const topCut = Math.ceil(route.top + 12)
 uniforms.cut.value = topCut
 uniforms.lo.value = d.box.min.y
@@ -527,6 +575,7 @@ function draw(): void {
   uniforms.below.value = Math.max(b.lo - 1, -1e9)
   uniforms.ghost.value = ghost
   uniforms.box.value.set(u0, v0, u1, v1)
+  ;(edgeQuad.material as THREE.ShaderMaterial).uniforms.slab!.value = EDGES && uniforms.polish.value > 0.5 ? Math.min(7, 1.8 * cam.zoom * Math.sin(cam.tilt)) : 0
   floorA = (h: number, u: number, v: number): number => {
     if (h > cut) return 0
     if (u < u0 || u > u1 || v < v0 || v > v1) return ghost
@@ -951,20 +1000,6 @@ onChange('showSpawns', (el) => (state.spawnPoints = el.checked))
 onChange('simplify', (el) => (state.simplify = el.checked))
 // the floor bar: arrows step through the wings (All first), the layers button opens the grouped floor list
 const floorSelect = $<HTMLSelectElement>('floor')
-floorSelect.append(new Option('All floors', '-1'), document.createElement('hr'))
-for (const a of FLOOR_AREAS) {
-  const opts = floors.flatMap((f, i) => (f.area === a ? [new Option(f.name, String(i))] : []))
-  if (!a.name || opts.length === 1) {
-    floorSelect.append(...opts)
-    continue
-  }
-  const group = document.createElement('optgroup')
-  group.label = a.name
-  group.append(...opts)
-  floorSelect.append(group)
-}
-$('floor-bar').hidden = !floors.length
-for (const id of ['floor-prev', 'floor-next']) $(id).hidden = !areas.length
 const setView = (area: number, floor: number): void => {
   const was = state.floor >= 0 || state.area >= 0
   state.floor = floor
@@ -987,15 +1022,64 @@ const setView = (area: number, floor: number): void => {
   req()
 }
 const setFloor = (i: number): void => setView(state.area, i)
+const applyFloors = (raw: NonNullable<PrecomputedRoute['floors']>): void => {
+  FLOOR_AREAS = raw.map((a) => ({ ...a, floors: a.floors.map((f) => ({ name: f.name, lo: f.lo ?? -Infinity, hi: f.hi ?? Infinity })) }))
+  floors = FLOOR_AREAS.flatMap((a) => a.floors.map((f, i) => ({ ...f, area: a, i, label: !a.name || a.floors.length === 1 ? f.name : `${a.name} · ${f.name}` })))
+  areas = FLOOR_AREAS.filter((a) => a.name)
+  floorSelect.replaceChildren(new Option('All floors', '-1'), document.createElement('hr'))
+  for (const a of FLOOR_AREAS) {
+    const opts = floors.flatMap((f, i) => (f.area === a ? [new Option(f.name, String(i))] : []))
+    if (!a.name || opts.length === 1) {
+      floorSelect.append(...opts)
+      continue
+    }
+    const group = document.createElement('optgroup')
+    group.label = a.name
+    group.append(...opts)
+    floorSelect.append(group)
+  }
+  $('floor-bar').hidden = !floors.length
+  for (const id of ['floor-prev', 'floor-next']) $(id).hidden = !areas.length
+  setView(-1, -1)
+}
 // browsers restore form values on reload: start from the defaults instead
 $<HTMLSelectElement>('other-floors').value = state.others
 $<HTMLInputElement>('adjacent').checked = state.adjacent
-setView(-1, -1)
+applyFloors(route.floors ?? [])
 if (import.meta.env.DEV) {
+  const devFloors = (): NonNullable<PrecomputedRoute['floors']> => {
+    const hs = routeLines.flatMap((l) => l.h)
+    for (const gap of [10, 4, 1]) {
+      const bands = stackBands(hs, gap)
+      if (bands.length) return [{ name: '', floors: bands }]
+    }
+    return []
+  }
+  let force = localStorage.getItem('devForceFloors') !== '0'
+  if (force && !route.floors?.length) applyFloors(devFloors())
+  const toggle = document.createElement('label')
+  toggle.className = 'check'
+  toggle.innerHTML = `<input type="checkbox"${force ? ' checked' : ''}><span>Force floors (dev)</span>`
+  toggle.querySelector('input')!.addEventListener('change', (e) => {
+    force = (e.target as HTMLInputElement).checked
+    localStorage.setItem('devForceFloors', force ? '1' : '0')
+    if (!route.floors?.length) applyFloors(force ? devFloors() : [])
+  })
+  const polishOn = localStorage.getItem('devSlicePolish') !== '0'
+  uniforms.polish.value = polishOn ? 1 : 0
+  const polishToggle = document.createElement('label')
+  polishToggle.className = 'check'
+  polishToggle.innerHTML = `<input type="checkbox"${polishOn ? ' checked' : ''}><span>Slice polish (dev)</span>`
+  polishToggle.querySelector('input')!.addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked
+    localStorage.setItem('devSlicePolish', on ? '1' : '0')
+    uniforms.polish.value = on ? 1 : 0
+    req()
+  })
   // dev only: tune the faded floors' strength live
   const row = document.createElement('label')
   row.innerHTML = `<span>Fade strength (dev): <output>${GHOST}</output></span><input type="range" min="0" max="1" step="0.05" value="${GHOST}">`
-  $('adjacent').parentElement!.after(row)
+  $('adjacent').parentElement!.after(toggle, polishToggle, row)
   row.querySelector('input')!.addEventListener('input', (e) => {
     GHOST = Number((e.target as HTMLInputElement).value)
     row.querySelector('output')!.textContent = String(GHOST)
