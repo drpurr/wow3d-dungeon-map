@@ -225,13 +225,13 @@ fallbackSpotTex.format = THREE.RedFormat
 fallbackSpotTex.type = THREE.UnsignedByteType
 fallbackSpotTex.unpackAlignment = 1
 fallbackSpotTex.needsUpdate = true
-const uniforms = { hoverOn: { value: 1 }, spotOn: { value: 1 }, spotLayer: { value: 0 }, spotBounds: { value: new THREE.Vector4(0, 0, 0, 0) }, spotTex: { value: fallbackSpotTex as THREE.Texture }, lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, polish: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, orphanOn: { value: 1 }, viewBit: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
+const uniforms = { hoverOn: { value: 1 }, cutoutOn: { value: 1 }, plateauOn: { value: 1 }, spotOn: { value: 1 }, spotLayer: { value: 0 }, spotBounds: { value: new THREE.Vector4(0, 0, 0, 0) }, spotTex: { value: fallbackSpotTex as THREE.Texture }, lo: { value: 0 }, hi: { value: 100 }, cut: { value: 1e9 }, roof: { value: 1e9 }, below: { value: -1e9 }, ghost: { value: 1 }, polish: { value: 1 }, box: { value: new THREE.Vector4(...NO_BOX) }, walls: { value: 1 }, orphanOn: { value: 1 }, viewBit: { value: 1 }, focus: { value: new THREE.Vector4(-1e9, -1e9, 1e9, 1e9) } }
 // Game textures where the export has them, else the mockup's greys by height. Colours stay as stored (no sRGB
 // conversion either way), like the overlay's.
 const LIQUIDS: Record<number, [number, number]> = { 1: [0x2b5f86, 0.75], 2: [0xd2552a, 0.8], 3: [0x59c832, 0.8], 4: [0x15110e, 0.9] }
 // focus: the xz box (x0, z0, x1, z1) of a selected stop's leg; everything outside it dims
 // below: the chosen floor's bottom; with polish on, cuts get a 2px contour + AO rim and sink into abyssal fog below
-const AREA_OF = 'uniform float below, ghost, roof, polish, orphanOn, hoverOn, viewBit; varying float vOrphan; varying float vHoverOrphan; bool orphaned(){ return (orphanOn > 0.5 && mod(floor((vOrphan + 0.5) / viewBit), 2.0) > 0.5) || (hoverOn > 0.5 && mod(floor((vHoverOrphan + 0.5) / viewBit), 2.0) > 0.5); } uniform vec4 box; bool inBox(vec2 p){ return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)); }'
+const AREA_OF = 'uniform float below, ghost, roof, polish, orphanOn, hoverOn, viewBit; uniform float cutoutOn; varying float vOrphan; varying float vHoverOrphan; varying float vCutoutOrphan; bool orphaned(){ return (orphanOn > 0.5 && mod(floor((vOrphan + 0.5) / viewBit), 2.0) > 0.5) || (hoverOn > 0.5 && mod(floor((vHoverOrphan + 0.5) / viewBit), 2.0) > 0.5) || (cutoutOn > 0.5 && mod(floor((vCutoutOrphan + 0.5) / viewBit), 2.0) > 0.5); } uniform vec4 box; bool inBox(vec2 p){ return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)); }'
 // the chosen floor's area loses what is over its roof; other areas fade whole (DIMMED)
 const OVER = '(orphaned() || w.y > cut || (w.y > roof && inBox(w.xz)))'
 const sliceTop = (cutV: string, roofV: string): string => `if (polish > 0.5) {
@@ -261,8 +261,27 @@ const DIMMED = `bool outBox = !inBox(w.xz); float drop = below - w.y; float fwY 
   if (any(lessThan(w.xz, focus.xy)) || any(greaterThan(w.xz, focus.zw))) c = mix(vec3(0.094,0.094,0.145), c, ${DIM.toFixed(2)});`
 // The outer magma wall sits roughly 60 yards above the Lyceum and occludes its playable floor from above.
 const LYCEUM_CUT = MAP === 230 ? 'if (w.y > -76.0 && w.x > 17460.0 && w.x < 17620.0 && w.z > 15655.0 && w.z < 15770.0) discard;' : ''
-const VERTEX = `attribute float layer; attribute float orphan; float hoverOrphan = 0.0; varying float vOrphan; varying float vHoverOrphan; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
-  void main(){ n0 = normal; vUv = uv; vLayer = layer; vOrphan = orphan; vHoverOrphan = hoverOrphan; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`
+const VERTEX = `attribute float layer; attribute float orphan; float hoverOrphan = 0.0; float cutoutOrphan = 0.0; varying float vOrphan; varying float vHoverOrphan; varying float vCutoutOrphan; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
+  void main(){ n0 = normal; vUv = uv; vLayer = layer; vOrphan = orphan; vHoverOrphan = hoverOrphan; vCutoutOrphan = cutoutOrphan; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`
+// ground only: vertices above the slice plateau are clamped to it, so the cut becomes a flat cap
+const GROUND_VERTEX = `precision highp sampler2DArray;
+  attribute float orphan, noClamp; uniform float cut, roof, spotOn, spotLayer, plateauOn; uniform vec4 box, spotBounds; uniform sampler2DArray spotTex;
+  varying vec3 w; varying vec3 n; varying vec2 vUv; varying float vOrphan; varying float vHoverOrphan; varying float vCutoutOrphan; varying float vClamped;
+  void main(){
+    vec4 p = modelMatrix * vec4(position, 1.0);
+    float effCut = cut, effRoof = roof;
+    if (spotOn > 0.5 && spotBounds.z > 0.0) {
+      vec2 suv = clamp((p.xz - spotBounds.xy) * spotBounds.zw, 0.0, 1.0);
+      float lift = max(0.0, texture(spotTex, vec3(suv, spotLayer)).r * 255.0 - 30.0) * 0.5;
+      effCut += lift;
+      effRoof += lift;
+    }
+    bool inB = all(greaterThanEqual(p.xz, box.xy)) && all(lessThanEqual(p.xz, box.zw));
+    float capY = inB ? min(effCut, effRoof) : effCut;
+    vClamped = 0.0;
+    if (plateauOn > 0.5 && noClamp < 0.5 && p.y > capY) { p.y = capY; vClamped = 1.0; }
+    w = p.xyz; n = normalize(mat3(modelMatrix) * normal); vUv = uv; vOrphan = orphan; vHoverOrphan = 0.0; vCutoutOrphan = 0.0;
+    gl_Position = projectionMatrix * viewMatrix * p; }`
 function paint(p: Paint): THREE.Material {
   if (p.liquid) {
     const [color, opacity] = LIQUIDS[p.liquid] ?? LIQUIDS[1]!
@@ -281,9 +300,9 @@ function paint(p: Paint): THREE.Material {
     return new THREE.ShaderMaterial({
       uniforms: { ...uniforms, pile: { value: p.ground.pile }, layers: { value: p.ground.layers }, mixes: { value: p.ground.mix } },
       side: THREE.DoubleSide,
-      vertexShader: VERTEX.replace('attribute float layer;', 'float layer = 0.0;'),
+      vertexShader: GROUND_VERTEX,
       fragmentShader: `precision highp sampler2DArray;
-        uniform float lo, hi, cut; uniform vec4 focus; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
+        uniform float lo, hi, cut, plateauOn; varying float vClamped; uniform vec4 focus; uniform sampler2DArray pile; uniform sampler2D layers, mixes;
         uniform float spotOn, spotLayer; uniform vec4 spotBounds; uniform sampler2DArray spotTex;
         varying vec3 w; varying vec3 n; varying vec2 vUv; ${AREA_OF}
         void main(){
@@ -294,7 +313,7 @@ function paint(p: Paint): THREE.Material {
             effCut += lift;
             effRoof += lift;
           }
-          if (orphaned() || w.y > effCut || (w.y > effRoof && inBox(w.xz))) discard;
+          if (orphaned() || (!(plateauOn > 0.5 && vClamped > 0.01) && (w.y > effCut || (w.y > effRoof && inBox(w.xz))))) discard;
           vec2 inBlock = vUv * 16.0, laid = inBlock * 8.0, dx = dFdx(laid), dy = dFdy(laid);
           vec2 piece = min(floor(inBlock), 15.0);
           vec4 ids = texelFetch(layers, ivec2(piece), 0);
@@ -311,6 +330,10 @@ function paint(p: Paint): THREE.Material {
             float hatch = 0.9 + 0.1 * smoothstep(-0.15, 0.15, sin((w.x + w.z) * 1.6 + w.y * 2.2));
             c = vec3(0.086, 0.086, 0.133) * hatch;
           }
+          if (plateauOn > 0.5 && vClamped > 0.01) {
+            float capHatch = 0.9 + 0.1 * smoothstep(-0.15, 0.15, sin((w.x + w.z) * 1.6 + w.y * 2.2));
+            c = mix(c, vec3(0.086, 0.086, 0.133) * capHatch, smoothstep(0.0, 0.2, vClamped));
+          }
           ${sliceTop('effCut', 'effRoof')}
           float aOut = 1.0;
           ${DIMMED}
@@ -325,8 +348,8 @@ function paint(p: Paint): THREE.Material {
     uniforms: { ...uniforms, map: { value: p.texture } },
     defines,
     side: THREE.DoubleSide,
-    vertexShader: `attribute float layer; attribute float orphan; attribute float hoverOrphan; varying float vOrphan; varying float vHoverOrphan; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
-      void main(){ n0 = normal; vUv = uv; vLayer = layer; vOrphan = orphan; vHoverOrphan = hoverOrphan; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`,
+    vertexShader: `attribute float layer; attribute float orphan; attribute float hoverOrphan; attribute float cutoutOrphan; varying float vOrphan; varying float vHoverOrphan; varying float vCutoutOrphan; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
+      void main(){ n0 = normal; vUv = uv; vLayer = layer; vOrphan = orphan; vHoverOrphan = hoverOrphan; vCutoutOrphan = cutoutOrphan; vec4 p = modelMatrix * vec4(position,1.0); w = p.xyz; n = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * p; }`,
     fragmentShader: `precision highp sampler2DArray;
       uniform float lo, hi, cut, walls; uniform vec4 focus; varying vec3 w; varying vec3 n; varying vec3 n0; varying vec2 vUv; varying float vLayer;
       #ifdef ARRAY
@@ -586,13 +609,17 @@ const author = import.meta.env.DEV || new URLSearchParams(location.search).has('
 
 let pruneOrphans = !import.meta.env.DEV || localStorage.getItem('devPruneOrphans') !== '0'
 let pruneHover = !import.meta.env.DEV || localStorage.getItem('devPruneHover') !== '0'
-let spotlightOn = !import.meta.env.DEV || localStorage.getItem('devSpotlightSlice') !== '0'
+let pruneCutout = !import.meta.env.DEV || localStorage.getItem('devPruneCutout') !== '0'
+let plateauCaps = !import.meta.env.DEV || localStorage.getItem('devPlateauCaps') !== '0'
+let spotlightOn =!import.meta.env.DEV || localStorage.getItem('devSpotlightSlice') !== '0'
 function draw(): void {
   place()
   // synthetic dev floors (and floor ids past the 23 mask bits) have no baked masks
   const maskOk = !(state.floor >= 0 && !route.floors?.length) && state.floor < 23
   uniforms.orphanOn.value = maskOk && pruneOrphans ? 1 : 0
   uniforms.hoverOn.value = maskOk && pruneHover ? 1 : 0
+  uniforms.cutoutOn.value = maskOk && pruneCutout ? 1 : 0
+  uniforms.plateauOn.value = plateauCaps ? 1 : 0
   uniforms.spotOn.value = spotlightOn && d.spotlight ? 1 : 0
   uniforms.spotLayer.value = !d.spotlight || state.floor < 0 || !route.floors?.length ? 0 : Math.min(state.floor + 1, d.spotlight.views - 1)
   uniforms.viewBit.value = Math.pow(2, state.floor < 0 ? 0 : state.floor + 1)
@@ -1126,6 +1153,8 @@ if (import.meta.env.DEV) {
     return el
   }
   const hoverToggle = devCheck('Prune hovering pieces (dev)', pruneHover, (v) => (pruneHover = v), 'devPruneHover')
+  const cutoutToggle = devCheck('Prune hanging cutouts (dev)', pruneCutout, (v) => (pruneCutout = v), 'devPruneCutout')
+  const plateauToggle = devCheck('Plateau caps (dev)', plateauCaps, (v) => (plateauCaps = v), 'devPlateauCaps')
   const spotToggle = devCheck('Spotlight slice (dev)', spotlightOn, (v) => (spotlightOn = v), 'devSpotlightSlice')
   const pruneToggle = document.createElement('label')
   pruneToggle.className = 'check'
@@ -1138,7 +1167,7 @@ if (import.meta.env.DEV) {
   // dev only: tune the faded floors' strength live
   const row = document.createElement('label')
   row.innerHTML = `<span>Fade strength (dev): <output>${GHOST}</output></span><input type="range" min="0" max="1" step="0.05" value="${GHOST}">`
-  $('adjacent').parentElement!.after(toggle, polishToggle, hideTexToggle, pruneToggle, hoverToggle, spotToggle, row)
+  $('adjacent').parentElement!.after(toggle, polishToggle, hideTexToggle, pruneToggle, hoverToggle, cutoutToggle, plateauToggle, spotToggle, row)
   row.querySelector('input')!.addEventListener('input', (e) => {
     GHOST = Number((e.target as HTMLInputElement).value)
     row.querySelector('output')!.textContent = String(GHOST)

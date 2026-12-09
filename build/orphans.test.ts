@@ -62,6 +62,52 @@ describe('building orphan masks', () => {
   })
 })
 
+describe('hanging cutout masks', () => {
+  function cutout(points: V[], indices: number[]): Placed {
+    const b = building(points, indices)
+    b.draws = [
+      { start: 0, count: indices.length, textures: [0], blend: 1 },
+      { start: indices.length, count: b.idx.length - indices.length, textures: [0] },
+    ]
+    return b
+  }
+
+  function crossingCutout(low: number, middle: number, high: number): Placed {
+    return cutout([
+      [4, low, 40], [4, middle, 40], [6, high, 40],
+      [8, low, 40], [8, middle, 40], [6.1, high, 40],
+    ], [0, 1, 2, 3, 4, 5])
+  }
+
+  it('marks a hanging curtain crossing the cut, welding its seam above the cut', () => {
+    const curtain = crossingCutout(8, 10, 15)
+    const withFloors = { ...route, floors: [{ name: 'Curtain', floors: [
+      { name: 'Lower', lo: 0, hi: 1 }, { name: 'Upper', lo: 4, hi: 8 },
+    ] }] }
+    const result = computeBuildingOrphans(curtain, withFloors, [], [], () => [4])
+    expect(result.cutout).toEqual({ tris: [0, 3], masks: [5, 5] })
+  })
+
+  it('keeps a railing one yard above a walkable floor even when it crosses the cut over the route', () => {
+    const railing = crossingCutout(1, 1.5, 2.5)
+    const walked: V[] = [[6, 40, -2]]
+    const lowCut = { top: -10 }
+    expect(computeBuildingOrphans(railing, lowCut, walked, [], () => [0], walked).cutout.tris).toEqual([])
+    expect(computeBuildingOrphans(railing, lowCut, walked, [], () => [-2], walked).cutout.tris).toEqual([0, 3])
+  })
+
+  it('marks a banner below the cut when it hangs five yards above the walked route', () => {
+    const banner = cutout([
+      [4, 5, 40], [8, 5, 40], [8, 6, 40], [6, 6, 40], [4, 6, 40],
+    ], [0, 1, 2, 0, 2, 3, 0, 3, 4])
+    const walked: V[] = [[6, 40, 0]]
+    const surfaceAt = () => [0]
+    const result = computeBuildingOrphans(banner, route, walked, [], surfaceAt, walked)
+    expect(result.cutout).toEqual({ tris: [0, 3, 6], masks: [1, 1, 1] })
+    expect(computeBuildingOrphans(banner, route, walked, [], surfaceAt).cutout.tris).toEqual([])
+  })
+})
+
 describe('ground orphan masks', () => {
   it('marks the unsupported hilltop and keeps the valley carrying the route', () => {
     const heights = new Int16Array(129 ** 2).fill(30 * 4)

@@ -67,7 +67,7 @@ for (const map of maps) {
   atomic(join(mapDir, 'floating.json'), JSON.stringify(Object.fromEntries([...new Set(pieces.map((x) => x.file))]
     .map((f) => [f, pieces.filter((x) => x.file === f).flatMap((x) => x.tris).sort((a, b) => a - b)]))))
   console.log(`floating pieces over the route, left out: ${pieces.length}`)
-  const orphans = bakeOrphans(SOURCE, map, route, carried)
+  const orphans = bakeOrphans(SOURCE, map, route, carried, walked)
   writeOrphans(mapDir, map, orphans)
 
   const report = checkAssets(SOURCE, map)

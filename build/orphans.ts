@@ -44,6 +44,11 @@ function carriedInView(carried: readonly V[], view: View, bit: number): V[] {
   })
 }
 
+function hasFloorSupport(surfaceAt: SurfaceAt, [u, y, v]: V, lo: V, hi: V, gap: number): boolean {
+  const thick = hi[1] - lo[1] >= 0.3
+  return surfaceAt(u, v).some((h) => y - h <= gap && (thick ? h <= lo[1] + 0.25 : h < lo[1] - 0.1))
+}
+
 /** Mesh vertices are [u, h, v]. Carried points are [u, v, h]. */
 export function computeBuildingOrphans(
   b: Placed,
@@ -51,15 +56,17 @@ export function computeBuildingOrphans(
   carried: readonly V[],
   floating: readonly number[] = [],
   surfaceAt?: SurfaceAt,
-): BuildingMask & { large: LargeComponent[]; hover: BuildingMask } {
+  routePoints: readonly V[] = [],
+): BuildingMask & { large: LargeComponent[]; hover: BuildingMask; cutout: BuildingMask } {
   const excluded = new Set(floating)
-  const eligible: number[] = []
+  const eligible: number[] = [], cutouts: number[] = []
   const points: V[] = [], seams: string[] = []
   if (b.kind === 2) for (const d of b.draws) {
     if (d.ceiling || d.liquid) continue
     for (let t = d.start; t < d.start + d.count; t += 3) {
       if (excluded.has(t) || HIDDEN_TEXTURES.has(b.texture(d, t))) continue
       eligible.push(t)
+      if (d.blend === 1) cutouts.push(t)
       for (let j = t; j < t + 3; j++) {
         const i = b.idx[j]!
         if (points[i]) continue
@@ -70,7 +77,8 @@ export function computeBuildingOrphans(
   }
   const masks = new Uint32Array(b.idx.length / 3), large: LargeComponent[] = []
   const hoverMasks = surfaceAt && new Uint32Array(masks.length)
-  if (!eligible.length) return { tris: [], masks: [], large, hover: { tris: [], masks: [] } }
+  const cutoutMasks = surfaceAt && cutouts.length ? new Uint32Array(masks.length) : undefined
+  if (!eligible.length) return { tris: [], masks: [], large, hover: packBuildingMasks(), cutout: packBuildingMasks() }
 
   viewsOf(route).forEach((view, bit) => {
     const { find, join } = createUnionFind(b.n)
@@ -132,11 +140,9 @@ export function computeBuildingOrphans(
       const root = find(i), samples = hoverSamples.get(root)
       if (samples === undefined || samples >= 16) continue
       const { lo, hi } = components.get(root)!
-      const [u, y, v] = points[i]!
-      if (y > lo[1] + 0.5) continue
-      const thick = hi[1] - lo[1] >= 0.3
-      const supported = surfaceAt(u, v).some((h) => y - h <= 3 && (thick ? h <= lo[1] + 0.25 : h < lo[1] - 0.1))
-      if (supported) hoverSamples.delete(root)
+      const p = points[i]!
+      if (p[1] > lo[1] + 0.5) continue
+      if (hasFloorSupport(surfaceAt, p, lo, hi, 3)) hoverSamples.delete(root)
       else hoverSamples.set(root, samples + 1)
     }
     anchors.forEach((anchor, k) => {
@@ -153,8 +159,60 @@ export function computeBuildingOrphans(
     for (const { tris } of orphans.values()) {
       if (tris.length > masks.length * 0.05) large.push({ view: bit, tris })
     }
+    markCutouts(visible, support, view, bit)
   })
-  return { ...packBuildingMasks(masks), large, hover: packBuildingMasks(hoverMasks) }
+  return { ...packBuildingMasks(masks), large, hover: packBuildingMasks(hoverMasks), cutout: packBuildingMasks(cutoutMasks) }
+
+  function markCutouts(visible: Uint8Array, support: readonly V[], view: View, bit: number): void {
+    if (!surfaceAt || !hoverMasks || !cutoutMasks) return
+    const flag = 1 << bit
+    const { find, join } = createUnionFind(b.n)
+    const seen = new Map<string, number>(), below = new Set<number>()
+    const triangles: { t: number; anchor: number; crossesCut: boolean }[] = []
+    for (const t of cutouts) {
+      if ((masks[t / 3]! | hoverMasks[t / 3]!) & flag) continue
+      const vertices = [b.idx[t]!, b.idx[t + 1]!, b.idx[t + 2]!]
+      const under = vertices.filter((i) => visible[i])
+      if (!under.length) continue
+      const anchor = vertices[0]!
+      triangles.push({ t, anchor, crossesCut: under.length < 3 })
+      // The part above the cut can still connect the visible ends of a curtain.
+      for (const i of vertices) {
+        join(anchor, i)
+        const seam = seams[i]!, other = seen.get(seam)
+        if (other === undefined) seen.set(seam, i)
+        else join(i, other)
+      }
+      for (const i of under) below.add(i)
+    }
+    const parts = new Map<number, { verts: V[]; lo: V; hi: V; crossesCut: boolean; tris: number[] }>()
+    for (const i of below) {
+      const root = find(i), p = points[i]!
+      let part = parts.get(root)
+      if (!part) parts.set(root, part = { verts: [], lo: [...p], hi: [...p], crossesCut: false, tris: [] })
+      part.verts.push(p)
+      for (const axis of [0, 1, 2] as const) {
+        part.lo[axis] = Math.min(part.lo[axis], p[axis])
+        part.hi[axis] = Math.max(part.hi[axis], p[axis])
+      }
+    }
+    for (const { t, anchor, crossesCut } of triangles) {
+      const part = parts.get(find(anchor))!
+      part.tris.push(t)
+      part.crossesCut ||= crossesCut
+    }
+    const walked = carriedInView(routePoints, view, bit)
+    for (const { verts, lo, hi, crossesCut, tris } of parts.values()) {
+      if (verts.length < MIN_VERTS) continue
+      const inBounds = ([u, v]: V): boolean =>
+        u >= lo[0] - 2 && u <= hi[0] + 2 && v >= lo[2] - 2 && v <= hi[2] + 2
+      if (support.some((p) => inBounds(p) && p[2] >= lo[1] - 1 && p[2] <= hi[1] + 3)) continue
+      if (!crossesCut && !walked.some((p) => inBounds(p) && p[2] <= lo[1] - 3)) continue
+      const lowestVerts = verts.filter((p) => p[1] <= lo[1] + 0.5).sort((a, b) => a[1] - b[1]).slice(0, 16)
+      if (lowestVerts.some((p) => hasFloorSupport(surfaceAt, p, lo, hi, 1))) continue
+      for (const t of tris) cutoutMasks[t / 3]! |= flag
+    }
+  }
 }
 
 function packBuildingMasks(masks?: Uint32Array): BuildingMask {
@@ -344,11 +402,15 @@ function readBlocks(mapDir: string): GroundBlock[] {
   return blocks
 }
 
-export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, carried: V[]) {
+export function bakeOrphans(
+  dir: string, map: number, route: PrecomputedRoute, carried: readonly V[],
+  routePoints: readonly V[] = precomputedRoutePoints(route),
+) {
   const dungeon = placed(dir, map).filter((b) => b.kind === 2)
   const floating = floatingOf(dir, map)
   const byFile = new Map<string, Map<number, number>>()
   const hoverByFile = new Map<string, Map<number, number>>()
+  const cutoutByFile = new Map<string, Map<number, number>>()
   const merge = (files: typeof byFile, file: string, result: BuildingMask): void => {
     const masks = new Map(result.tris.map((t, i) => [t, result.masks[i]!]))
     const previous = files.get(file)
@@ -364,14 +426,15 @@ export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, c
   let surfaceAt: SurfaceAt | undefined
   for (const b of dungeon) {
     const result = computeBuildingOrphans(b, route, carried, floating[b.file], (u, v) =>
-      (surfaceAt ??= surfaces(dir, map).at)(u, v))
+      (surfaceAt ??= surfaces(dir, map).at)(u, v), routePoints)
     merge(byFile, b.file, result)
     merge(hoverByFile, b.file, result.hover)
+    merge(cutoutByFile, b.file, result.cutout)
     for (const component of result.large) large.push({ ...component, file: b.file, total: b.idx.length / 3 })
   }
   const pack = (files: typeof byFile): Record<string, BuildingMask> => Object.fromEntries([...files].flatMap(([file, masks]) =>
     masks.size ? [[file, { tris: [...masks.keys()], masks: [...masks.values()] }]] : []))
-  const buildings = pack(byFile), hover = pack(hoverByFile)
+  const buildings = pack(byFile), hover = pack(hoverByFile), cutout = pack(cutoutByFile)
   const blocks = readBlocks(join(dir, `i${map}`))
   const lowest = blocks.length ? lowestFloors(dungeon) : undefined
   const ground = computeGroundOrphans(blocks, route, carried, lowest)
@@ -385,9 +448,10 @@ export function bakeOrphans(dir: string, map: number, route: PrecomputedRoute, c
     if (count > total * 0.05 && count > (warnings.get(file)?.count ?? 0)) warnings.set(file, { count, total, view })
   }
   return {
-    buildings, hover, ground, spotlight,
+    buildings, hover, cutout, ground, spotlight,
     stats: {
       triangles: Object.values(buildings).reduce((n, mesh) => n + mesh.tris.length, 0),
+      cutoutTriangles: Object.values(cutout).reduce((n, mesh) => n + mesh.tris.length, 0),
       cells: countCells(ground), spotlightCells,
       warnings,
     },
@@ -406,6 +470,7 @@ export function writeOrphans(mapDir: string, map: number, result: ReturnType<typ
   }
   atomic('orphans.json', JSON.stringify(result.buildings))
   atomic('orphans-hover.json', JSON.stringify(result.hover))
+  atomic('orphans-cutout.json', JSON.stringify(result.cutout))
   atomic('ground-orphans.json', JSON.stringify(result.ground))
   if (result.spotlight) {
     const { header, data } = result.spotlight
@@ -419,9 +484,9 @@ export function writeOrphans(mapDir: string, map: number, result: ReturnType<typ
   } else {
     rmSync(join(mapDir, 'spotlight.bin'), { force: true })
   }
-  const { triangles, cells, spotlightCells, warnings } = result.stats
+  const { triangles, cutoutTriangles, cells, spotlightCells, warnings } = result.stats
   const spotlightCount = spotlightCells === null ? '' : ` (spotlight: ${spotlightCells})`
-  console.log(`map ${map} orphans: ${triangles} building triangles, ${cells} ground cells${spotlightCount}`)
+  console.log(`map ${map} orphans: ${triangles} building triangles, ${cutoutTriangles} cutout triangles, ${cells} ground cells${spotlightCount}`)
   for (const [file, { count, total, view }] of warnings) {
     console.warn(`map ${map} ${file}: marked component covers ${count}/${total} triangles (view bit ${view}, over 5%)`)
   }
@@ -440,8 +505,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]!).href)
     const mapDir = join(dir, `i${map}`)
     const route = JSON.parse(readFileSync(join(mapDir, 'route.json'), 'utf8')) as PrecomputedRoute
     const spawns = JSON.parse(readFileSync(join(mapDir, 'spawns.json'), 'utf8')) as Spawn[]
-    const carried: V[] = [...precomputedRoutePoints(route), ...route.stops.map((s): V => [s.u, s.v, s.h]),
+    const walked = precomputedRoutePoints(route)
+    const carried: V[] = [...walked, ...route.stops.map((s): V => [s.u, s.v, s.h]),
       ...spawns.map((s): V => [s.u, s.v, s.z])]
-    writeOrphans(mapDir, map, bakeOrphans(dir, map, route, carried))
+    writeOrphans(mapDir, map, bakeOrphans(dir, map, route, carried, walked))
   }
 }

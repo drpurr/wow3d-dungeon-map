@@ -15,7 +15,7 @@ const CHEST = 1.5
 
 export interface Crossing { line: number; point: number; u: number; v: number; h: number; gap: boolean }
 
-type Draw = { start: number; count: number; ceiling?: boolean; liquid?: number; textures: number[] }
+type Draw = { start: number; count: number; blend?: number; ceiling?: boolean; liquid?: number; textures: number[] }
 export interface Placed { file: string; kind: number; n: number; idx: Uint16Array | Uint32Array; draws: Draw[]; at(i: number): V; texture(d: Draw, t: number): number }
 /** The placed buildings of a map, each with its index list and a map-yard position per vertex (scene.ts building()). */
 export function placed(dir: string, map: number): Placed[] {

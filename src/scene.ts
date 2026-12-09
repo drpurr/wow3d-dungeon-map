@@ -124,7 +124,7 @@ async function material(paint: (p: Paint) => THREE.Material, look: Look | null, 
 interface Built { geometry: THREE.BufferGeometry; draws: Draw[] }
 /** One building file as geometry with a group per kept draw, ceilings left out. */
 type OrphanData = { tris: number[]; masks: number[] }
-async function building(file: string, cut: Set<number>, orphanData?: OrphanData, hoverData?: OrphanData): Promise<Built> {
+async function building(file: string, cut: Set<number>, orphanData?: OrphanData, hoverData?: OrphanData, cutoutData?: OrphanData): Promise<Built> {
   const b = await inflated(`${DATA}/buildings/${file}.bin`)
   const [h, at] = head<BuildingHead>(b)
   const n = h.vertices
@@ -140,14 +140,16 @@ async function building(file: string, cut: Set<number>, orphanData?: OrphanData,
   orphanData?.tris.forEach((t, k) => maskOf.set(t, orphanData.masks[k]!))
   const hoverOf = new Map<number, number>()
   hoverData?.tris.forEach((t, k) => hoverOf.set(t, hoverData.masks[k]!))
-  // one mask pair per vertex (a varying would blend masks): a vertex shared by two pairs is cloned
-  const own = new Float32Array(n), ownH = new Float32Array(n), seen = new Uint8Array(n), clones = new Map<string, number>(), extra: number[] = [], extraMask: number[] = [], extraHover: number[] = []
-  const pick = (v: number, m: number, hm: number): number => {
-    if (!seen[v]) { seen[v] = 1; own[v] = m; ownH[v] = hm; return v }
-    if (own[v] === m && ownH[v] === hm) return v
-    const key = `${v}:${m}:${hm}`
+  const cutoutOf = new Map<number, number>()
+  cutoutData?.tris.forEach((t, k) => cutoutOf.set(t, cutoutData.masks[k]!))
+  // one mask triple per vertex (a varying would blend masks): a vertex shared by two triples is cloned
+  const own = new Float32Array(n), ownH = new Float32Array(n), ownC = new Float32Array(n), seen = new Uint8Array(n), clones = new Map<string, number>(), extra: number[] = [], extraMask: number[] = [], extraHover: number[] = [], extraCutout: number[] = []
+  const pick = (v: number, m: number, hm: number, cm: number): number => {
+    if (!seen[v]) { seen[v] = 1; own[v] = m; ownH[v] = hm; ownC[v] = cm; return v }
+    if (own[v] === m && ownH[v] === hm && ownC[v] === cm) return v
+    const key = `${v}:${m}:${hm}:${cm}`
     let c = clones.get(key)
-    if (c === undefined) { c = n + extra.length; clones.set(key, c); extra.push(v); extraMask.push(m); extraHover.push(hm) }
+    if (c === undefined) { c = n + extra.length; clones.set(key, c); extra.push(v); extraMask.push(m); extraHover.push(hm); extraCutout.push(cm) }
     return c
   }
   const hide = hideTextures()
@@ -156,8 +158,8 @@ async function building(file: string, cut: Set<number>, orphanData?: OrphanData,
     if (d.ceiling) continue
     const from = kept.length
     for (let i = d.start; i < d.start + d.count; i += 3) if (!cut.has(i) && !hidden(d, i)) {
-      const m = maskOf.get(i) ?? 0, hm = hoverOf.get(i) ?? 0
-      kept.push(pick(all[i]!, m, hm), pick(all[i + 1]!, m, hm), pick(all[i + 2]!, m, hm))
+      const m = maskOf.get(i) ?? 0, hm = hoverOf.get(i) ?? 0, cm = cutoutOf.get(i) ?? 0
+      kept.push(pick(all[i]!, m, hm, cm), pick(all[i + 1]!, m, hm, cm), pick(all[i + 2]!, m, hm, cm))
     }
     g.addGroup(from, kept.length - from, draws.length)
     draws.push(d)
@@ -166,6 +168,8 @@ async function building(file: string, cut: Set<number>, orphanData?: OrphanData,
   orphan.set(own)
   const hover = new Float32Array(n + extra.length)
   hover.set(ownH)
+  const cutout = new Float32Array(n + extra.length)
+  cutout.set(ownC)
   if (extra.length) {
     const grow = <T extends Float32Array | Uint8Array>(src: T, size: number): T => {
       const out = new (src.constructor as new (len: number) => T)((n + extra.length) * size)
@@ -179,9 +183,11 @@ async function building(file: string, cut: Set<number>, orphanData?: OrphanData,
     }
     extraMask.forEach((m, k) => (orphan[n + k] = m))
     extraHover.forEach((m, k) => (hover[n + k] = m))
+    extraCutout.forEach((m, k) => (cutout[n + k] = m))
   }
   g.setAttribute('orphan', new THREE.BufferAttribute(orphan, 1))
   g.setAttribute('hoverOrphan', new THREE.BufferAttribute(hover, 1))
+  g.setAttribute('cutoutOrphan', new THREE.BufferAttribute(cutout, 1))
   g.setIndex(kept)
   return { geometry: g, draws }
 }
@@ -231,12 +237,13 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   const floating = await json<Record<string, number[]>>(`${dir}/floating.json`).catch(() => ({}) as Record<string, number[]>)
   const orphans = await json<Record<string, { tris: number[]; masks: number[] }>>(`${dir}/orphans.json`).catch(() => ({}) as Record<string, { tris: number[]; masks: number[] }>)
   const hoverOrphans = await json<Record<string, OrphanData>>(`${dir}/orphans-hover.json`).catch(() => ({}) as Record<string, OrphanData>)
+  const cutoutOrphans = await json<Record<string, OrphanData>>(`${dir}/orphans-cutout.json`).catch(() => ({}) as Record<string, OrphanData>)
   const groundOrphans = await json<Record<string, number[]>>(`${dir}/ground-orphans.json`).catch(() => ({}) as Record<string, number[]>)
   const geoms = new Map<string, Promise<Built>>(), floors: { mesh: THREE.Mesh; liquid: boolean[] }[] = []
   await Promise.all(
     list.placed.map(async ([file, x, y, z, turn, scale, kind]) => {
       const gk = `${file}:${kind === 2 ? 1 : 0}`
-      if (!geoms.has(gk)) geoms.set(gk, building(file, new Set(kind === 2 ? floating[file] : []), kind === 2 ? orphans[file] : undefined, kind === 2 ? hoverOrphans[file] : undefined))
+      if (!geoms.has(gk)) geoms.set(gk, building(file, new Set(kind === 2 ? floating[file] : []), kind === 2 ? orphans[file] : undefined, kind === 2 ? hoverOrphans[file] : undefined, kind === 2 ? cutoutOrphans[file] : undefined))
       const { geometry, draws } = await geoms.get(gk)!
       const mats = await Promise.all(draws.map((d) => (d.liquid ? liquid(paint, d.liquid) : material(paint, look, d.textures, d.kind, d.kind !== 'png', d.blend === 1, kind === 2))))
       const m = new THREE.Mesh(geometry, mats)
@@ -285,8 +292,12 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
   // interior-only dungeons (no ground) skip rasterizing every floor triangle
   const grounds = await groundBlocks(map), lowest = grounds.length ? lowestFloors(floors) : new Map<number, number>()
   const pile = grounds.length && look?.dxt ? await groundPile(dir) : null
+  // WMO footprints (minX, minZ, maxX, maxZ): ground inside them is never clamped to the slice plateau
+  const footprints: [number, number, number, number][] = grounds.length
+    ? floors.map((f) => { const b3 = new THREE.Box3().setFromObject(f.mesh); return [b3.min.x, b3.min.z, b3.max.x, b3.max.z] as [number, number, number, number] })
+    : []
   for (const [column, row] of grounds) {
-    const h = new Int16Array(await inflated(`${dir}/heights/${column}/${row}.bin`))
+    const h =new Int16Array(await inflated(`${dir}/heights/${column}/${row}.bin`))
     const lv = await inflated(`${dir}/levels/6/${column}/${row}.bin`).catch(() => null)
     const n = SIDE * SIDE, water = lv && new Int16Array(lv, n * 2, n), kinds = lv && new Uint8Array(lv, n * 4)
     const pos = new Float32Array(n * 3), uv = new Float32Array(n * 2), idx: number[] = [], wet: number[] = []
@@ -314,6 +325,11 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
     const cellMask = new Map<number, number>(), gl = groundOrphans[`${column}/${row}`] ?? []
     for (let k = 0; k + 1 < gl.length; k += 2) cellMask.set(gl[k]!, gl[k + 1]!)
     const nor = g.getAttribute('normal').array as Float32Array
+    const noClamp = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const x = pos[i * 3]!, z = pos[i * 3 + 2]!
+      if (footprints.some((f) => x >= f[0] && x <= f[2] && z >= f[1] && z <= f[3])) noClamp[i] = 1
+    }
     const vm = new Float32Array(n), vSet = new Uint8Array(n), xp: number[] = [], xm: number[] = [], xk = new Map<string, number>()
     for (let t = 0; t < idx.length; t += 6) {
       const a = idx[t]!, m = cellMask.get(Math.floor(a / SIDE) * (SIDE - 1) + (a % SIDE)) ?? 0
@@ -343,7 +359,11 @@ export async function loadDungeon(map: number, paint: (p: Paint) => THREE.Materi
       full.set(vm)
       xm.forEach((m, k) => (full[n + k] = m))
       g.setAttribute('orphan', new THREE.BufferAttribute(full, 1))
-    } else g.setAttribute('orphan', new THREE.BufferAttribute(vm, 1))
+      g.setAttribute('noClamp', new THREE.BufferAttribute(grow(noClamp, 1), 1))
+    } else {
+      g.setAttribute('orphan', new THREE.BufferAttribute(vm, 1))
+      g.setAttribute('noClamp', new THREE.BufferAttribute(noClamp, 1))
+    }
     const own = pile && (await groundBlock(dir, column, row, pile).catch(() => null))
     ground.add(new THREE.Mesh(g, own ? paint({ texture: null, array: false, cutout: false, open: false, ground: own }) : await material(paint, null, [], 'none', false, false, false)))
     if (water && wet.length) ground.add(waterMesh(column, row, water, wet, paint))
