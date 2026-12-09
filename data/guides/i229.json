@@ -7,7 +7,8 @@
   {
    "wing": "lowerblackrock",
    "u": 17382.7,
-   "v": 17012
+   "v": 17012,
+   "hHint": 105.7
   },
   {
    "wing": "upperblackrock",
@@ -1217,6 +1218,22 @@
    "level": 1,
    "hHint": 111,
    "wing": "upperblackrock"
+  }
+ ],
+ "patches": [
+  {
+   "kind": "jump",
+   "name": "LBRS entrance balcony drop",
+   "from": [17396.8, 49.5, 17066.3],
+   "to": [17397.2, 31.6, 17077.5],
+   "bidirectional": true
+  },
+  {
+   "kind": "bridge",
+   "name": "Wyrmthalak bridge",
+   "a": [17385.4, 71.1, 17147.8],
+   "b": [17383.8, 71.1, 17145.0],
+   "halfWidth": 3
   }
  ]
 }

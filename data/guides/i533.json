@@ -6,7 +6,8 @@
  "entrances": [
   {
    "u": 20500.7,
-   "v": 14060.5
+   "v": 14060.5,
+   "hHint": 294
   }
  ],
  "guides": [
@@ -523,7 +524,8 @@
    "name": "Maexxna",
    "u": 20957.9,
    "v": 13562.4,
-   "level": 0
+   "level": 0,
+   "hHint": 297.6
   },
   {
    "role": "boss",
@@ -565,7 +567,8 @@
    "name": "The Four Horsemen",
    "u": 20015.2,
    "v": 14545.2,
-   "level": 0
+   "level": 0,
+   "hHint": 245.8
   },
   {
    "role": "boss",
@@ -593,7 +596,8 @@
    "name": "Thaddius",
    "u": 19997.8,
    "v": 13557.2,
-   "level": 0
+   "level": 0,
+   "hHint": 292.5
   },
   {
    "role": "boss",
@@ -608,6 +612,36 @@
    "u": 22172.6,
    "v": 13347.8,
    "level": 0
+  }
+ ],
+ "patches": [
+  {
+   "kind": "bridge",
+   "name": "Maexxna spider web tunnel",
+   "a": [20911.6, 293.5, 13639.8],
+   "b": [20957.9, 297.6, 13562.4],
+   "halfWidth": 6
+  },
+  {
+   "kind": "jump",
+   "name": "Faerlina to Maexxna web tunnel entry",
+   "from": [20911.6, 293.5, 13639.8],
+   "to": [20957.5, 297.7, 13562.9],
+   "bidirectional": true
+  },
+  {
+   "kind": "jump",
+   "name": "Grobbulus to Gluth sewer pipe",
+   "from": [20279.1, 293.3, 13792.6],
+   "to": [20274.6, 298.0, 13792.9],
+   "bidirectional": true
+  },
+  {
+   "kind": "jump",
+   "name": "Sapphiron to Kel'Thuzad ice door",
+   "from": [22232.1, 143.8, 13520.8],
+   "to": [22229.8, 144.5, 13519.0],
+   "bidirectional": true
   }
  ]
 }

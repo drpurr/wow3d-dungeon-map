@@ -1,5 +1,6 @@
 // Turns routed lines into the viewer's precomputed route (version 2): rounding, cover, segment flags, stop binding.
 import type { Surfaces } from '../geometry'
+import { computeFloors } from './floors'
 import { SegFlag, type GuideFile, type GuideStop, type NavHandle, type PrecomputedLine, type PrecomputedRoute, type PrecomputedStop, type PrecomputedVariant } from './types'
 
 export interface RoutedLine {
@@ -126,6 +127,7 @@ export function prebakeRoute(opts: {
     for (const f of l.flags) if (f & SegFlag.Gap) gaps++
   }
   for (const s of stops) top = Math.max(top, s.h)
+  const floors = computeFloors(map, guide, variants, surfaces)
 
   return {
     version: 2,
@@ -136,6 +138,7 @@ export function prebakeRoute(opts: {
     top: Number.isFinite(top) ? r1(top) : 0,
     variants,
     stops,
+    ...(floors.length ? { floors } : {}),
     stats: { points, gaps, breaks: gaps, wallCrossings: opts.wallCrossings, buildMs: opts.buildMs },
   }
 }

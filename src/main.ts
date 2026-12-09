@@ -21,24 +21,9 @@ const DIM = 0.15
 interface Spawn { guid: number; name: string; minLevel: number; maxLevel: number; rank: string; u: number; v: number; z: number; verified: boolean; hidden?: boolean; pack?: number }
 
 /** Floors as height bands (lo inclusive, hi exclusive, top to bottom) inside an area: a box [u0, v0, u1, v1] in map
- * yards, or the whole map. Wings stand at different ground levels, so each has its own floors. The Forever client has
- * no dungeon floor maps (UiMap): set by hand from the route and stop heights. */
+ * yards, or the whole map. Baked offline into route.json (build/router/floors.ts); null bounds are unbounded. */
 interface FloorArea { name: string; box?: [number, number, number, number]; floors: { name: string; lo: number; hi: number }[] }
-const FLOORS: Record<number, FloorArea[]> = {
-  36: [{ name: '', floors: [{ name: 'Upper mine', lo: 45, hi: Infinity }, { name: 'Ship and ramps', lo: 28, hi: 45 }, { name: 'Foundry and cove floor', lo: -Infinity, hi: 28 }] }],
-  230: [{ name: '', floors: [{ name: 'Upper', lo: -47, hi: Infinity }, { name: 'Lower', lo: -Infinity, hi: -47 }] }],
-  429: [
-    { name: 'North', box: [16400, 16150, 17150, 16800], floors: [{ name: 'Throne rooms', lo: 20, hi: Infinity }, { name: 'Upper courts', lo: -15, hi: 20 }, { name: 'Lower courts', lo: -Infinity, hi: -15 }] },
-    { name: 'West', box: [16150, 16800, 16905, 17300], floors: [{ name: 'Library', lo: 15, hi: Infinity }, { name: 'Halls', lo: -15, hi: 15 }, { name: 'Basement', lo: -40, hi: -15 }, { name: "Prince's vault", lo: -Infinity, hi: -40 }] },
-    { name: 'Courtyard', box: [16905, 16800, 17224, 17300], floors: [{ name: 'Courtyard', lo: -Infinity, hi: Infinity }] },
-    { name: 'East', box: [17224, 16650, 17850, 17300], floors: [{ name: 'Upper gallery', lo: 0, hi: Infinity }, { name: 'Halls', lo: -30, hi: 0 }, { name: 'Lower halls', lo: -70, hi: -30 }, { name: "Alzzin's grove", lo: -Infinity, hi: -70 }] },
-  ],
-}
-/** Every floor of the map in picker order, with its area. */
-const floors = (FLOORS[MAP] ?? []).flatMap((a) => a.floors.map((f, i) => ({ ...f, area: a, i, label: !a.name || a.floors.length === 1 ? f.name : `${a.name} · ${f.name}` })))
 const NO_BOX: [number, number, number, number] = [-1e9, -1e9, 1e9, 1e9]
-/** The wings the bar's arrows step through (none on a map with one unnamed area). */
-const areas = (FLOORS[MAP] ?? []).filter((a) => a.name)
 /** Geometry this far over a floor's top still belongs to it (its walls); above that the roof is cut away. */
 const ROOF = 8
 /** Strength of the other floors when faded, and the switch's fade time. */
@@ -219,6 +204,11 @@ const [d, route, allSpawns, usables] = await Promise.all([loadDungeon(MAP, paint
 })
 scene.add(d.group)
 status.remove()
+const FLOOR_AREAS: FloorArea[] = (route.floors ?? []).map((a) => ({ ...a, floors: a.floors.map((f) => ({ name: f.name, lo: f.lo ?? -Infinity, hi: f.hi ?? Infinity })) }))
+/** Every floor of the map in picker order, with its area. */
+const floors = FLOOR_AREAS.flatMap((a) => a.floors.map((f, i) => ({ ...f, area: a, i, label: !a.name || a.floors.length === 1 ? f.name : `${a.name} · ${f.name}` })))
+/** The wings the bar's arrows step through (none on a map with one unnamed area). */
+const areas = FLOOR_AREAS.filter((a) => a.name)
 const spawns = allSpawns.filter((s) => !s.hidden)
 // invisible helper objects a script also toggles (collision stand-ins) are left out of the note
 const marks = usables.map((o) => ({ ...o, line1: `Interact: ${[...new Set(o.toggles.filter((t) => !/collision|dummy/i.test(t.name)).map((t) => `${t.action}s ${t.name}`))].join(', ')}`, line2: USE_NOTES[o.name] ?? 'Classic reference (DB script)' }))
@@ -856,7 +846,7 @@ onChange('simplify', (el) => (state.simplify = el.checked))
 // the floor bar: arrows step through the wings (All first), the layers button opens the grouped floor list
 const floorSelect = $<HTMLSelectElement>('floor')
 floorSelect.append(new Option('All floors', '-1'), document.createElement('hr'))
-for (const a of FLOORS[MAP] ?? []) {
+for (const a of FLOOR_AREAS) {
   const opts = floors.flatMap((f, i) => (f.area === a ? [new Option(f.name, String(i))] : []))
   if (!a.name || opts.length === 1) {
     floorSelect.append(...opts)

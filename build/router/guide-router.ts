@@ -123,9 +123,11 @@ function inBox(p: Pt3, box: [number, number, number, number, number, number]): b
   return p[0] >= box[0] && p[0] <= box[3] && p[1] >= box[1] && p[1] <= box[4] && p[2] >= box[2] && p[2] <= box[5]
 }
 
-/** Connected-component IDs and component sizes over the navmesh polygon graph. */
+/** Weakly connected-component IDs and component sizes over the navmesh polygon graph (order-independent across one-way jumps). */
 function computeComponents(nav: NavHandle): { comp: Int32Array; sizes: number[] } {
   const { polys } = nav.graph
+  const rev: number[][] = Array.from({ length: polys.length }, () => [])
+  for (const p of polys) for (const e of p.edges) rev[e.to]!.push(p.id)
   const comp = new Int32Array(polys.length).fill(-1)
   const sizes: number[] = []
   for (let i = 0; i < polys.length; i++) {
@@ -136,10 +138,17 @@ function computeComponents(nav: NavHandle): { comp: Int32Array; sizes: number[] 
     comp[i] = cid
     for (let qi = 0; qi < q.length; qi++) {
       sz++
-      for (const e of polys[q[qi]!]!.edges) {
+      const cur = q[qi]!
+      for (const e of polys[cur]!.edges) {
         if (comp[e.to] === -1) {
           comp[e.to] = cid
           q.push(e.to)
+        }
+      }
+      for (const prev of rev[cur]!) {
+        if (comp[prev] === -1) {
+          comp[prev] = cid
+          q.push(prev)
         }
       }
     }
@@ -148,7 +157,8 @@ function computeComponents(nav: NavHandle): { comp: Int32Array; sizes: number[] 
   return { comp, sizes }
 }
 
-/** Pick the best polygon on a connected component (preferring `preferredComps` or large components) near (u, v, hHint). */
+/** Pick the best polygon on a connected component (preferring `preferredComps` or large components) near (u, v, hHint).
+ * When `strictHint` is true (known spawn/stop z), never pull a stop > 18 yd vertically onto a different deck just to match preferredComps. */
 function pickConnectedPoly(
   nav: NavHandle,
   u: number,
@@ -158,6 +168,7 @@ function pickConnectedPoly(
   comp: Int32Array,
   sizes: number[],
   preferredComps: Set<number>,
+  strictHint = true,
 ): { polyId: number; point: Pt3 } | null {
   const inPreferred = (id: number): boolean => preferredComps.size === 0 || preferredComps.has(comp[id]!)
   const isLarge = (id: number): boolean => (sizes[comp[id]!] ?? 0) >= 40
@@ -168,19 +179,35 @@ function pickConnectedPoly(
     if (direct && inPreferred(direct.polyId) && isLarge(direct.polyId)) return direct
   }
 
-  // 2. Inspect vertical column across stacked decks, preferring preferred/large connected components
-  for (const radius of [8, 16]) {
-    const col = nav.findColumn(u, v, radius)
-    const pref = col.filter((c) => inPreferred(c.polyId) && isLarge(c.polyId))
-    const pool = pref.length ? pref : col.filter((c) => isLarge(c.polyId))
-    const candidates = pool.length ? pool : col
-    if (!candidates.length) continue
+  // 2. Inspect vertical column across stacked decks: search all radii for preferred/large components before falling back to small ledges.
+  const closeToHint = (c: { h: number }): boolean => !strictHint || hHint === undefined || Math.abs(c.h - hHint) <= 18
+  const choose = (candidates: { polyId: number; h: number; point: Pt3 }[]): { polyId: number; point: Pt3 } => {
     if (hHint !== undefined) {
       candidates.sort((a, b) => Math.abs(a.h - hHint) - Math.abs(b.h - hHint))
       return { polyId: candidates[0]!.polyId, point: candidates[0]!.point }
     }
     const idx = level !== undefined ? Math.max(0, candidates.length - 1 - Math.min(level, candidates.length - 1)) : candidates.length - 1
     return { polyId: candidates[idx]!.polyId, point: candidates[idx]!.point }
+  }
+  const cols = [8, 16, 28].map((r) => nav.findColumn(u, v, r))
+  for (const col of cols) {
+    const pref = col.filter((c) => inPreferred(c.polyId) && isLarge(c.polyId) && closeToHint(c))
+    if (pref.length) return choose(pref)
+  }
+  for (const col of cols.slice(0, 2)) {
+    const large = col.filter((c) => isLarge(c.polyId) && closeToHint(c))
+    if (large.length) return choose(large)
+  }
+  for (const col of cols) {
+    const pref = col.filter((c) => inPreferred(c.polyId) && isLarge(c.polyId))
+    if (pref.length) return choose(pref)
+  }
+  for (const col of cols.slice(0, 2)) {
+    const large = col.filter((c) => isLarge(c.polyId))
+    if (large.length) return choose(large)
+  }
+  for (const col of cols.slice(0, 2)) {
+    if (col.length) return choose(col)
   }
 
   // 3. Wide fallback
@@ -191,12 +218,21 @@ function pickConnectedPoly(
 /** Resolve every stop in the guide to a real 3D navmesh polygon using classic-db spawns, hints, or column search. */
 export function resolveStops(guide: GuideFile, nav: NavHandle, spawns: Spawn[]): ResolvedStop[] {
   const { comp, sizes } = computeComponents(nav)
-  // Identify the main connected dungeon component(s) from the entrances
+  // Identify the main connected dungeon component(s) from the entrances (preferring the largest component in the column)
   const preferredComps = new Set<number>()
   for (const ent of guide.entrances) {
-    const hit = ent.hHint !== undefined
-      ? nav.findNearest(ent.u, ent.hHint, ent.v, [10, 10, 10])
-      : nav.findColumn(ent.u, ent.v, 14).find((c) => (sizes[comp[c.polyId]!] ?? 0) >= 40)
+    let hit: { polyId: number } | null = null
+    if (ent.hHint !== undefined) {
+      const direct = nav.findNearest(ent.u, ent.hHint, ent.v, [10, 10, 10])
+      if (direct && (sizes[comp[direct.polyId]!] ?? 0) >= 40) hit = direct
+    }
+    if (!hit) {
+      const large = nav.findColumn(ent.u, ent.v, 16).filter((c) => (sizes[comp[c.polyId]!] ?? 0) >= 40)
+      if (large.length) {
+        large.sort((a, b) => (sizes[comp[b.polyId]!] ?? 0) - (sizes[comp[a.polyId]!] ?? 0))
+        hit = large[0]!
+      }
+    }
     if (hit && (sizes[comp[hit.polyId]!] ?? 0) >= 40) preferredComps.add(comp[hit.polyId]!)
   }
 
@@ -219,18 +255,29 @@ export function resolveStops(guide: GuideFile, nav: NavHandle, spawns: Spawn[]):
   return out
 }
 
-/** Resolve an entrance (or wing start) onto a 3D navmesh polygon. */
+/** Resolve an entrance (or wing start) onto a 3D navmesh polygon, preferring firstStop's connected component. */
 export function resolveEntrance(
   guide: GuideFile,
   wing: string | undefined,
   nav: NavHandle,
   firstStop?: ResolvedStop,
   fallbackPt?: GuidePt,
+  compInfo?: { comp: Int32Array; sizes: number[]; preferredComps: Set<number> },
 ): { polyId: number; point: Pt3 } {
   const ent = guide.entrances.find((e) => e.wing === wing) ?? guide.entrances[0]
   const u = fallbackPt ? fallbackPt[0] : ent?.u ?? 0
   const v = fallbackPt ? fallbackPt[1] : ent?.v ?? 0
-  const hHint = (fallbackPt && fallbackPt.length === 3 ? fallbackPt[2] : undefined) ?? ent?.hHint ?? firstStop?.point[1]
+  const explicitHint = (fallbackPt && fallbackPt.length === 3 ? fallbackPt[2] : undefined) ?? ent?.hHint
+  const hHint = explicitHint ?? firstStop?.point[1]
+  if (compInfo) {
+    if (firstStop && firstStop.polyId >= 0) {
+      const targetComp = new Set([compInfo.comp[firstStop.polyId]!])
+      const hit = pickConnectedPoly(nav, u, v, hHint, undefined, compInfo.comp, compInfo.sizes, targetComp, explicitHint !== undefined)
+      if (hit && targetComp.has(compInfo.comp[hit.polyId]!)) return hit
+    }
+    const prefHit = pickConnectedPoly(nav, u, v, hHint, undefined, compInfo.comp, compInfo.sizes, compInfo.preferredComps, explicitHint !== undefined)
+    if (prefHit) return prefHit
+  }
   if (hHint !== undefined) {
     const hit = nav.findNearest(u, hHint, v, [8, 8, 8]) ?? nav.findNearest(u, hHint, v, [18, 16, 18])
     if (hit) return hit
@@ -392,7 +439,7 @@ export function routeAllVariants(
         startAnchor = prevEnd
       } else {
         const firstStop = wingStops[0]
-        startAnchor = resolveEntrance(guide, gLine.wing, nav, firstStop, firstPt)
+        startAnchor = resolveEntrance(guide, gLine.wing, nav, firstStop, firstPt, { comp, sizes, preferredComps })
       }
 
       // Project stops onto this rough 2D guide line monotonically so looping lines preserve stop order

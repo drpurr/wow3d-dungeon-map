@@ -139,6 +139,13 @@ export function smoothCorridor(nav: NavHandle, corridor: number[], start: Point,
     if (edge.offMesh) {
       portals.push([edge.left, edge.left])
       appendRun(first, portals)
+      // Subdivide gentle off-mesh links (e.g. stair-base ramps) into <= STEP increments so they stay smooth
+      const d2 = Math.hypot(edge.right[0] - edge.left[0], edge.right[2] - edge.left[2])
+      const dh = Math.abs(edge.right[1] - edge.left[1])
+      if (d2 > 0.5 && dh / d2 <= Math.tan((55 * Math.PI) / 180)) {
+        const steps = Math.ceil(Math.hypot(d2, dh) / STEP)
+        for (let s = 1; s < steps; s++) samples.push({ point: lerp(edge.left, edge.right, s / steps), polyId: nextId })
+      }
       first = i + 1
       portals = [[edge.right, edge.right]]
     } else {

@@ -1123,5 +1123,14 @@
    "v": 16935.7,
    "level": 0
   }
+ ],
+ "patches": [
+  {
+   "kind": "jump",
+   "name": "Wailing Caverns chasm jump",
+   "from": [17066.4, -57.7, 17360.4],
+   "to": [17062.7, -63.9, 17355.4],
+   "bidirectional": true
+  }
  ]
 }

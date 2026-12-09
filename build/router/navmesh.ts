@@ -88,7 +88,7 @@ function lavaAt(triangles: Float32Array): (center: Point) => boolean {
   })
 }
 
-function extractGraph(navMesh: NavMesh, lava: Float32Array, patches: BridgePatch[]) {
+function extractGraph(navMesh: NavMesh, lava: Float32Array, patches: BridgePatch[], navCfg: typeof NAV_CONFIG) {
   const graph: PolyGraph = { polys: [], byRef: new Map() }
   const { polys, byRef } = graph
   const columns = new Map<string, number[]>()
@@ -154,10 +154,10 @@ function extractGraph(navMesh: NavMesh, lava: Float32Array, patches: BridgePatch
   })
 
   // Cross-tile endpoints are quantized to 1/255th of a tile edge.
-  const tolerance = NAV_CONFIG.tileSize * NAV_CONFIG.cs / 255
+  const tolerance = navCfg.tileSize * navCfg.cs / 255
   const touchesWall = ([u, h, v]: Point, id: number): boolean => walls[id]!.some(([a, b]) => {
     const [x, y, z] = lerp(a, b, segmentT(u, v, a, b))
-    return Math.abs(h - y) <= NAV_CONFIG.walkableClimb * NAV_CONFIG.ch && Math.hypot(u - x, v - z) <= tolerance
+    return Math.abs(h - y) <= navCfg.walkableClimb * navCfg.ch && Math.hypot(u - x, v - z) <= tolerance
   })
   for (const poly of polys) {
     for (const edge of poly.edges) {
@@ -215,8 +215,18 @@ export async function buildNavHandle(
   const bounds = guideBounds(guide)
   const geom = loadNavGeometry(dir, map, { includeProps: opts?.includeProps ?? false, patches: bridgePatches, skipFloating: true, bounds })
   if (!geom.indices.length) throw new Error(`No navigation geometry for map ${map}`)
+  const spanU = Math.max(1, geom.bounds.max[0] - geom.bounds.min[0])
+  const spanV = Math.max(1, geom.bounds.max[2] - geom.bounds.min[2])
+  let tileSize = NAV_CONFIG.tileSize
+  const tileCount = (ts: number) => Math.ceil(spanU / (ts * NAV_CONFIG.cs)) * Math.ceil(spanV / (ts * NAV_CONFIG.cs))
+  while (tileCount(tileSize) > 14000 && tileSize < 256) tileSize *= 2
+  if (tileCount(tileSize) > 14000) throw new Error(`Navmesh map ${map}: ${tileCount(tileSize)} tiles exceeds 14000 cap even at tileSize ${tileSize}`)
+  const navCfg = tileSize === NAV_CONFIG.tileSize ? NAV_CONFIG : { ...NAV_CONFIG, tileSize }
+  const cfgHash = tileSize === NAV_CONFIG.tileSize
+    ? CONFIG_HASH
+    : createHash('sha256').update(JSON.stringify(navCfg)).digest('hex').slice(0, 8)
   const cacheDir = opts?.cacheDir ?? CACHE_DIR
-  const cacheFile = join(cacheDir, `i${map}-${geom.hash}-${CONFIG_HASH}.bin`)
+  const cacheFile = join(cacheDir, `i${map}-${geom.hash}-${cfgHash}.bin`)
   let cached = existsSync(cacheFile)
   function loadMesh(): NavMesh {
     if (cached) {
@@ -230,7 +240,7 @@ export async function buildNavHandle(
       rmSync(cacheFile, { force: true })
       cached = false
     }
-    const result = generateTiledNavMesh(geom.positions, geom.indices, NAV_CONFIG)
+    const result = generateTiledNavMesh(geom.positions, geom.indices, navCfg)
     if (!result.success) throw new Error(`Navmesh build failed for map ${map}: ${result.error}`)
     return result.navMesh
   }
@@ -238,7 +248,7 @@ export async function buildNavHandle(
   let query: NavMeshQuery | undefined
   try {
     const navQuery = query = new NavMeshQuery(navMesh, { maxNodes: 8192 })
-    const { graph, walls, columns } = extractGraph(navMesh, geom.lavaTriangles, bridgePatches)
+    const { graph, walls, columns } = extractGraph(navMesh, geom.lavaTriangles, bridgePatches, navCfg)
     if (!graph.polys.length) throw new Error(`No walkable navigation polygons for map ${map}`)
     for (const poly of graph.polys) poly.wallDist = wallDistance(graph, walls, poly.id, poly.center[0], poly.center[2])
 
@@ -251,12 +261,33 @@ export async function buildNavHandle(
     }
     for (const patch of guide.patches ?? []) {
       if (patch.kind !== 'jump') continue
-      const from = findNearest(...patch.from), to = findNearest(...patch.to)
+      const from = findNearest(...patch.from, [2, 1.5, 2]) ?? findNearest(...patch.from)
+      const to = findNearest(...patch.to, [2, 1.5, 2]) ?? findNearest(...patch.to)
       if (!from || !to) continue
       const jump: NavPolyEdge = { to: to.polyId, left: from.point, right: to.point, leftIsWall: false, rightIsWall: false, dist: distance(from.point, to.point), offMesh: true }
       graph.polys[from.polyId]!.edges.push(jump)
       if (patch.bidirectional) {
         graph.polys[to.polyId]!.edges.push({ ...jump, to: from.polyId, left: to.point, right: from.point })
+      }
+    }
+
+    const rev: number[][] = Array.from({ length: graph.polys.length }, () => [])
+    for (const p of graph.polys) for (const e of p.edges) rev[e.to]!.push(p.id)
+    const comp = new Int32Array(graph.polys.length).fill(-1)
+    let nextComp = 0
+    for (let i = 0; i < graph.polys.length; i++) {
+      if (comp[i] !== -1) continue
+      const cid = nextComp++
+      const q = [i]
+      comp[i] = cid
+      for (let qi = 0; qi < q.length; qi++) {
+        const cur = q[qi]!
+        for (const e of graph.polys[cur]!.edges) {
+          if (comp[e.to] === -1) { comp[e.to] = cid; q.push(e.to) }
+        }
+        for (const prev of rev[cur]!) {
+          if (comp[prev] === -1) { comp[prev] = cid; q.push(prev) }
+        }
       }
     }
 
@@ -278,7 +309,9 @@ export async function buildNavHandle(
       hits.sort((a, b) => a.offset - b.offset || b.h - a.h)
       const decks: ReturnType<NavHandle['findColumn']> = []
       for (const { polyId, h, point } of hits) {
-        if (!decks.some(deck => Math.abs(deck.h - h) <= 2)) decks.push({ polyId, h, point })
+        if (!decks.some(deck => comp[deck.polyId] === comp[polyId] && Math.abs(deck.h - h) <= 2)) {
+          decks.push({ polyId, h, point })
+        }
       }
       return decks.sort((a, b) => b.h - a.h)
     }

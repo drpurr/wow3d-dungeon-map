@@ -1,0 +1,37 @@
+{
+  "36": [
+    { "name": "", "floors": [
+      { "name": "Upper mine", "lo": 45, "hi": null },
+      { "name": "Ship and ramps", "lo": 28, "hi": 45 },
+      { "name": "Foundry and cove floor", "lo": null, "hi": 28 }
+    ] }
+  ],
+  "230": [
+    { "name": "", "floors": [
+      { "name": "Upper", "lo": -47, "hi": null },
+      { "name": "Lower", "lo": null, "hi": -47 }
+    ] }
+  ],
+  "429": [
+    { "name": "North", "box": [16400, 16150, 17150, 16800], "floors": [
+      { "name": "Throne rooms", "lo": 20, "hi": null },
+      { "name": "Upper courts", "lo": -15, "hi": 20 },
+      { "name": "Lower courts", "lo": null, "hi": -15 }
+    ] },
+    { "name": "West", "box": [16150, 16800, 16905, 17300], "floors": [
+      { "name": "Library", "lo": 15, "hi": null },
+      { "name": "Halls", "lo": -15, "hi": 15 },
+      { "name": "Basement", "lo": -40, "hi": -15 },
+      { "name": "Prince's vault", "lo": null, "hi": -40 }
+    ] },
+    { "name": "Courtyard", "box": [16905, 16800, 17224, 17300], "floors": [
+      { "name": "Courtyard", "lo": null, "hi": null }
+    ] },
+    { "name": "East", "box": [17224, 16650, 17850, 17300], "floors": [
+      { "name": "Upper gallery", "lo": 0, "hi": null },
+      { "name": "Halls", "lo": -30, "hi": 0 },
+      { "name": "Lower halls", "lo": -70, "hi": -30 },
+      { "name": "Alzzin's grove", "lo": null, "hi": -70 }
+    ] }
+  ]
+}

@@ -1488,5 +1488,14 @@
    "hHint": 37.4,
    "wing": "diremaul_north"
   }
+ ],
+ "patches": [
+  {
+   "kind": "jump",
+   "name": "Lethtendris stair base",
+   "from": [17521.5, -4.2, 17160.7],
+   "to": [17517.0, -1.5, 17161.9],
+   "bidirectional": true
+  }
  ]
 }
