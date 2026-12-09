@@ -3,7 +3,7 @@
 A top-down 3D dungeon map viewer for WoW: Forever with offline-precomputed routes built from rough visual guides (Forever Dungeon Routes, MIT).
 The viewer displays dungeon geometry, precomputed 3D routes, stops, interactables, and Classic reference spawns—with **zero live pathfinding or route calculation** at runtime.
 
-[images/screenshot_viewer.png]
+![images/screenshot_viewer.png]
 
 All dungeon geometry and precomputed routes live as static files under `public/data/`, served by Vite. The browser never reads the game install or runs navmesh code.
 
