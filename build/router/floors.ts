@@ -67,7 +67,7 @@ export function computeFloors(map: number, guide: GuideFile, variants: Record<st
       const us = sel.map((x) => x.p[0]), vs = sel.map((x) => x.p[1])
       const box: [number, number, number, number] = [r1(min(us) - PAD), r1(min(vs) - PAD), r1(max(us) + PAD), r1(max(vs) + PAD)]
       const floors = levelBands(byLevel(sel))
-      return { name, box, floors: floors.length ? floors : [{ name, lo: null, hi: null }] }
+      return { name, wing, box, floors: floors.length ? floors : [{ name, lo: null, hi: null }] }
     })
   }
 

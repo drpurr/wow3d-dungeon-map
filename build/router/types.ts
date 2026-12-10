@@ -82,7 +82,7 @@ export interface PrecomputedVariant {
 /** A floor as a height band, lo inclusive, hi exclusive; null is unbounded (JSON has no Infinity). */
 export interface FloorBand { name: string; lo: number | null; hi: number | null }
 /** Floors (top to bottom) inside a box [u0, v0, u1, v1] in map yards, or the whole map. */
-export interface FloorArea { name: string; box?: [number, number, number, number]; floors: FloorBand[] }
+export interface FloorArea { name: string; wing?: string; box?: [number, number, number, number]; floors: FloorBand[] }
 
 export interface PrecomputedRoute {
   version: 2

@@ -425,7 +425,8 @@ export function routeAllVariants(
     const wingEnd = new Map<string, { polyId: number; point: Pt3 }>()
     const visitedStops = new Set<string>()
 
-    for (const gLine of mains) {
+    for (let mi = 0; mi < mains.length; mi++) {
+      const gLine = mains[mi]!
       const wingKey = gLine.wing ?? ''
       const wingStops = vStops.filter((s) =>
         (s.stop.wing ?? '') === wingKey
@@ -455,8 +456,17 @@ export function routeAllVariants(
         if (s.polyId < 0) continue
         const proj = projectOnPolyline(s.stop.u, s.stop.v, gLine.points, cursor)
         if (proj.dist > 18) continue
-        visitedStops.add(s.stop.name)
         const prev = anchors.at(-1)!
+        // Defer stops on a stacked floor when a later main line in the same wing also passes near them
+        if (Math.abs(s.point[1] - prev.point[1]) > 30) {
+          const deferred = mains.slice(mi + 1).some((later) =>
+            (later.wing ?? '') === wingKey
+            && (later.level === undefined || s.stop.level === undefined || later.level === s.stop.level)
+            && projectOnPolyline(s.stop.u, s.stop.v, later.points).dist <= 18,
+          )
+          if (deferred) continue
+        }
+        visitedStops.add(s.stop.name)
         if (proj.progress - prev.progress < 4 && Math.hypot(s.point[0] - prev.point[0], s.point[2] - prev.point[2]) < 6) {
           cursor = Math.max(cursor, proj.progress)
           continue

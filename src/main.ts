@@ -23,7 +23,7 @@ interface Spawn { guid: number; name: string; minLevel: number; maxLevel: number
 
 /** Floors as height bands (lo inclusive, hi exclusive, top to bottom) inside an area: a box [u0, v0, u1, v1] in map
  * yards, or the whole map. Baked offline into route.json (build/router/floors.ts); null bounds are unbounded. */
-interface FloorArea { name: string; box?: [number, number, number, number]; floors: { name: string; lo: number; hi: number }[] }
+interface FloorArea { name: string; wing?: string; box?: [number, number, number, number]; floors: { name: string; lo: number; hi: number }[] }
 const NO_BOX: [number, number, number, number] = [-1e9, -1e9, 1e9, 1e9]
 /** Geometry this far over a floor's top still belongs to it (its walls); above that the roof is cut away. */
 const ROOF = 8
@@ -671,7 +671,9 @@ function draw(): void {
     // runs of one style, so dashes stay continuous
     // gather the runs, then draw lowest first so upper paths cross over lower ones
     const runs: { s: string; points: [number, number][]; h: number }[] = []
+    const activeWing = state.area >= 0 ? areas[state.area]?.wing : undefined
     for (const l of activeLines()) {
+      if (activeWing && l.wing && l.wing !== activeWing) continue
       const first = lineProbe.get(l), seen = (k: number): boolean => first === undefined || !behind(first + k - 1) || !behind(first + k)
       const deeplyBuried = (k: number): boolean => first !== undefined && buryDepth(first + k - 1) > BURY_HIDE && buryDepth(first + k) > BURY_HIDE
       const style = (k: number): string => {
